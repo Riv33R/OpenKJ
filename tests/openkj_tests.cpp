@@ -27,6 +27,9 @@
 #include "cdg/cdgimageframe.h"
 #include "dlgcdg.h"
 #include "remotelibraryclient.h"
+#include "dlgbookcreator.h"
+#include "models/tablemodelkaraokesourcedirs.h"
+#include "models/tablemodelbreaksongs.h"
 #include "dlgrequests.h"
 #include "dlgsettings.h"
 #include "idledetect.h"
@@ -315,9 +318,15 @@ private slots:
         videoSurface2.resize(320, 240);
         MediaBackend videoBackend(nullptr, "TEST_VIDEO", MediaBackend::Karaoke);
         videoBackend.setVideoOutputWidgets({&videoSurface1, &videoSurface2});
+        QVERIFY(videoBackend.isIdle());
+        QVERIFY(!videoBackend.isStarting());
         videoBackend.setMedia(wavPath);
         videoBackend.setVolume(0);
         videoBackend.play();
+        // Immediately after play() (before async GStreamer preroll completes), backend must report non-idle
+        // so synchronous queueModified signals from setPlayed()/new requests never trigger next-singer countdown!
+        QVERIFY(!videoBackend.isIdle());
+        QVERIFY(videoBackend.isStarting() || videoBackend.state() == MediaBackend::PlayingState);
         QElapsedTimer vwt;
         vwt.start();
         while (vwt.elapsed() < 2000 && videoBackend.state() != MediaBackend::PlayingState) {
@@ -325,7 +334,10 @@ private slots:
             QTest::qWait(20);
         }
         QCOMPARE(videoBackend.state(), MediaBackend::PlayingState);
+        QVERIFY(!videoBackend.isIdle());
+        QVERIFY(!videoBackend.isStarting());
         videoBackend.stop(true);
+        QVERIFY(videoBackend.isIdle());
 
         MediaBackend backend(nullptr, "TEST", MediaBackend::BackgroundMusic);
         backend.setMedia(wavPath);
@@ -506,6 +518,69 @@ private slots:
         QFile downloaded(destPath);
         QVERIFY(downloaded.open(QIODevice::ReadOnly));
         QCOMPARE(downloaded.readAll(), payloadBytes);
+    }
+
+    void testSongbookPdfGeneration()
+    {
+        QSqlQuery q;
+        q.exec("INSERT INTO dbsongs (discid, artist, title, path, filename, duration, searchstring) "
+               "VALUES ('RUS010', 'Баста', 'Сансара', 'C:/fake/basta.mp4', 'basta.mp4', 240, 'Баста Сансара')");
+        q.exec("INSERT INTO dbsongs (discid, artist, title, path, filename, duration, searchstring) "
+               "VALUES ('ENG020', 'Queen', 'Bohemian Rhapsody (Very Long Remastered Live Edition Title)', 'C:/fake/queen.mp4', 'queen.mp4', 355, 'Queen Bohemian')");
+
+        DlgBookCreator creator;
+        const QString pdfPath = m_tempDir.filePath("Karaoke_Catalog_Test.pdf");
+        QVERIFY(creator.generatePdf(pdfPath, 2, false));
+
+        QFile pdfFile(pdfPath);
+        QVERIFY(pdfFile.exists());
+        QVERIFY(pdfFile.size() > 1024);
+        QVERIFY(pdfFile.open(QIODevice::ReadOnly));
+        QVERIFY(pdfFile.read(5).startsWith("%PDF-"));
+    }
+
+    void testAuditRegressions()
+    {
+        // 1. TableModelKaraokeSourceDirs::getDirByPath must not hang on UNC paths
+        TableModelKaraokeSourceDirs srcDirs;
+        SourceDir uncDir = srcDirs.getDirByPath("\\\\nonexistent-server\\share\\folder\\song.mp4");
+        QVERIFY(uncDir.getPath().isEmpty());
+
+        // 2. TableModelBreakSongs::getSong must safely handle missing IDs
+        TableModelBreakSongs breakSongs;
+        BreakSong missing = breakSongs.getSong(987654321);
+        QCOMPARE(missing.id, 0);
+
+        // 3. TableModelRotation ForegroundRole must not fall through to DisplayRole for singer named "Red"
+        TableModelRotation rot;
+        int redId = rot.singerAdd("Red");
+        QVERIFY(redId > 0);
+        QModelIndex nameIdx = rot.index(rot.getSinger(redId).position, TableModelRotation::COL_NAME);
+        QVERIFY(!rot.data(nameIdx, Qt::ForegroundRole).isValid());
+
+        // 4. Local QR HTTP API must match Cyrillic case-insensitively ("баста" -> "Баста")
+        QSqlQuery q;
+        q.exec("INSERT INTO dbsongs (discid, artist, title, path, filename, duration, searchstring) "
+               "VALUES ('RUS099', 'Баста', 'Медлячок', 'C:/fake/basta_med.mp4', 'basta_med.mp4', 210000, 'Баста Медлячок')");
+        OKJSongbookAPI api;
+        QVERIFY(api.localServerPort() > 0);
+        QTcpSocket sock;
+        sock.connectToHost("127.0.0.1", api.localServerPort());
+        QVERIFY(sock.waitForConnected(2000));
+        const QByteArray encodedQ = QUrl::toPercentEncoding(QString::fromUtf8("баста"));
+        sock.write("GET /api/songs?q=" + encodedQ + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+        sock.flush();
+        QByteArray resp;
+        QElapsedTimer et;
+        et.start();
+        while (et.elapsed() < 2000 && sock.state() != QAbstractSocket::UnconnectedState) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            if (sock.waitForReadyRead(20))
+                resp.append(sock.readAll());
+        }
+        resp.append(sock.readAll());
+        QVERIFY(resp.contains("HTTP/1.1 200 OK"));
+        QVERIFY(resp.contains(QString::fromUtf8("Баста").toUtf8()));
     }
 };
 

@@ -247,6 +247,8 @@ public:
     double bookCreatorMarginBtm();
     int bookCreatorCols();
     int bookCreatorPageSize();
+    bool bookCreatorCoverPage();
+    bool bookCreatorShowSongId();
     bool eqKBypass();
     int getEqKLevel(int band);
     bool eqBBypass();
@@ -386,6 +388,8 @@ public slots:
     void setLanguage(const QString &language);
     void setBookCreatorCols(int cols);
     void setBookCreatorPageSize(int size);
+    void setBookCreatorCoverPage(bool show);
+    void setBookCreatorShowSongId(bool show);
     void setStoreDownloadDir(QString path);
     void setLogEnabled(bool enabled);
     void setLogVisible(bool visible);

@@ -1533,35 +1533,47 @@ int Settings::cdgDisplayOffset()
 
 QFont Settings::bookCreatorTitleFont()
 {
+    QFont def = QApplication::font();
+    def.setPointSize(9);
+    def.setBold(false);
     QFont font;
-    font.fromString(settings->value("bookCreatorTitleFont", QApplication::font().toString()).toString());
+    font.fromString(settings->value("bookCreatorTitleFont", def.toString()).toString());
     return font;
 }
 
 QFont Settings::bookCreatorArtistFont()
 {
+    QFont def = QApplication::font();
+    def.setPointSize(10);
+    def.setBold(true);
     QFont font;
-    font.fromString(settings->value("bookCreatorArtistFont", QApplication::font().toString()).toString());
+    font.fromString(settings->value("bookCreatorArtistFont", def.toString()).toString());
     return font;
 }
 
 QFont Settings::bookCreatorHeaderFont()
 {
+    QFont def = QApplication::font();
+    def.setPointSize(14);
+    def.setBold(true);
     QFont font;
-    font.fromString(settings->value("bookCreatorHeaderFont", QApplication::font().toString()).toString());
+    font.fromString(settings->value("bookCreatorHeaderFont", def.toString()).toString());
     return font;
 }
 
 QFont Settings::bookCreatorFooterFont()
 {
+    QFont def = QApplication::font();
+    def.setPointSize(8);
+    def.setBold(false);
     QFont font;
-    font.fromString(settings->value("bookCreatorFooterFont", QApplication::font().toString()).toString());
+    font.fromString(settings->value("bookCreatorFooterFont", def.toString()).toString());
     return font;
 }
 
 QString Settings::bookCreatorHeaderText()
 {
-    return settings->value("bookCreatorHeaderText", QString()).toString();
+    return settings->value("bookCreatorHeaderText", QStringLiteral("Каталог Караоке")).toString();
 }
 
 QString Settings::bookCreatorFooterText()
@@ -1571,7 +1583,7 @@ QString Settings::bookCreatorFooterText()
 
 bool Settings::bookCreatorPageNumbering()
 {
-    return settings->value("bookCreatorPageNumbering", false).toBool();
+    return settings->value("bookCreatorPageNumbering", true).toBool();
 }
 
 int Settings::bookCreatorSortCol()
@@ -1601,12 +1613,33 @@ double Settings::bookCreatorMarginBtm()
 
 int Settings::bookCreatorCols()
 {
-    return settings->value("bookCreatorCols", 2).toInt();
+    int idx = settings->value("bookCreatorCols", 1).toInt();
+    return std::clamp(idx, 0, 2);
 }
 
 int Settings::bookCreatorPageSize()
 {
-    return settings->value("bookCreatorPageSize", 0).toInt();
+    return settings->value("bookCreatorPageSize", 2).toInt();
+}
+
+bool Settings::bookCreatorCoverPage()
+{
+    return settings->value("bookCreatorCoverPage", true).toBool();
+}
+
+void Settings::setBookCreatorCoverPage(bool show)
+{
+    settings->setValue("bookCreatorCoverPage", show);
+}
+
+bool Settings::bookCreatorShowSongId()
+{
+    return settings->value("bookCreatorShowSongId", true).toBool();
+}
+
+void Settings::setBookCreatorShowSongId(bool show)
+{
+    settings->setValue("bookCreatorShowSongId", show);
 }
 
 bool Settings::eqKBypass()

@@ -100,6 +100,11 @@ unsigned int TagReader::getDuration() const
 
 void TagReader::setMedia(const QString& path)
 {
+    m_artist.clear();
+    m_title.clear();
+    m_album.clear();
+    m_track.clear();
+    m_duration = 0;
     m_logger->info("{} Getting tags for: {}", m_loggingPrefix, path);
     if ((path.endsWith(".mp3", Qt::CaseInsensitive)) || (path.endsWith(".ogg", Qt::CaseInsensitive)) || path.endsWith(".mp4", Qt::CaseInsensitive) || path.endsWith(".m4v", Qt::CaseInsensitive))
     {

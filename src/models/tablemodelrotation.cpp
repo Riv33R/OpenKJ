@@ -24,6 +24,7 @@
 #include <QDateTime>
 #include <QSvgRenderer>
 #include <QMimeData>
+#include <QSet>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <spdlog/spdlog.h>
@@ -100,6 +101,7 @@ QVariant TableModelRotation::data(const QModelIndex &index, int role) const {
         case Qt::ForegroundRole:
             if (m_singers.at(index.row()).id == m_currentSingerId && index.column() > 0)
                 return QColor("black");
+            return {};
         case Qt::DisplayRole:
             return getDisplayData(index);
         default:
@@ -349,7 +351,7 @@ void TableModelRotation::singerMove(const int oldPosition, const int newPosition
         m_logger->debug("{} Moving singer - Name: {} - Old position: {} - New position: {} - Skip DB commit: {}",
                         m_loggingPrefix, singer.name, oldPosition, newPosition, skipCommit);
     else
-        m_logger->error("{} Error loading singer by position!!");
+        m_logger->error("{} Error loading singer by position {}!!", m_loggingPrefix, oldPosition);
     emit layoutAboutToBeChanged();
     if (oldPosition > newPosition) {
         // moving up
@@ -442,6 +444,12 @@ void TableModelRotation::singerDelete(const int singerId) {
     }
     emit layoutChanged();
     emit rotationModified();
+    {
+        QSqlQuery delQueue;
+        delQueue.prepare("DELETE FROM queuesongs WHERE singer = :singerid");
+        delQueue.bindValue(":singerid", singerId);
+        delQueue.exec();
+    }
     commitChanges();
     outputRotationDebug();
 }
@@ -682,13 +690,14 @@ QMimeData *TableModelRotation::mimeData(const QModelIndexList &indexes) const {
     if (indexes.isEmpty())
         return mimeData;
     mimeData->setData("integer/rotationpos",
-                      indexes.at(0).sibling(indexes.at(0).row(), COL_POSITION).data().toByteArray().data());
+                      indexes.at(0).sibling(indexes.at(0).row(), COL_POSITION).data().toByteArray());
     QJsonArray jArr;
+    QSet<int> seenRows;
     for (const auto &index: indexes) {
-        // only act on one column to avoid duplicate singerIds in the list for each col
-        if (index.column() != COL_NAME)
+        if (!index.isValid() || seenRows.contains(index.row()))
             continue;
-        jArr.append(index.data(Qt::UserRole).toInt());
+        seenRows.insert(index.row());
+        jArr.append(index.sibling(index.row(), COL_NAME).data(Qt::UserRole).toInt());
     }
     mimeData->setData("application/rotsingers", QJsonDocument(jArr).toJson());
     return mimeData;
@@ -709,14 +718,19 @@ bool TableModelRotation::dropMimeData(const QMimeData *data, Qt::DropAction acti
         QJsonDocument jDoc = QJsonDocument::fromJson(data->data("application/rotsingers"));
         QJsonArray jArr = jDoc.array();
         auto ids = jArr.toVariantList();
+        if (ids.isEmpty() || m_singers.empty())
+            return false;
         size_t dropRow;
         if (parent.row() >= 0)
-            dropRow = parent.row();
+            dropRow = static_cast<size_t>(parent.row());
         else if (row >= 0)
-            dropRow = row;
+            dropRow = static_cast<size_t>(row);
         else
             dropRow = m_singers.size() - 1;
-        if (getSinger(ids.at(0).toInt()).position > dropRow)
+        if (dropRow >= m_singers.size())
+            dropRow = m_singers.size() - 1;
+        const int firstOldPos = getSinger(ids.at(0).toInt()).position;
+        if (firstOldPos > static_cast<int>(dropRow))
             std::reverse(ids.begin(), ids.end());
         for (const auto &val: ids) {
             singerMove(getSinger(val.toInt()).position, static_cast<int>(dropRow), true);
@@ -725,15 +739,16 @@ bool TableModelRotation::dropMimeData(const QMimeData *data, Qt::DropAction acti
         emit rotationModified();
         if (dropRow == m_singers.size() - 1) {
             // moving to bottom
-            emit singersMoved(static_cast<int>(m_singers.size() - ids.size()), 0,
+            emit singersMoved(qMax(0, static_cast<int>(m_singers.size()) - ids.size()), 0,
                               static_cast<int>(m_singers.size() - 1), columnCount(QModelIndex()) - 1);
-        } else if (getSinger(ids.at(0).toInt()).position < dropRow) {
+        } else if (firstOldPos < static_cast<int>(dropRow)) {
             // moving down
-            emit singersMoved(static_cast<int>(dropRow - ids.size() + 1), 0, static_cast<int>(dropRow),
+            emit singersMoved(qMax(0, static_cast<int>(dropRow) - ids.size() + 1), 0, static_cast<int>(dropRow),
                               columnCount(QModelIndex()) - 1);
         } else {
             // moving up
-            emit singersMoved(static_cast<int>(dropRow), 0, static_cast<int>(dropRow + ids.size() - 1),
+            emit singersMoved(static_cast<int>(dropRow), 0,
+                              qMin(static_cast<int>(m_singers.size()) - 1, static_cast<int>(dropRow) + ids.size() - 1),
                               columnCount(QModelIndex()) - 1);
         }
         return true;

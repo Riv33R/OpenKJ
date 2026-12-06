@@ -4,6 +4,7 @@
 #include <QSqlError>
 #include <QTime>
 #include <QMimeData>
+#include <QSet>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QUrl>
@@ -385,14 +386,17 @@ QStringList TableModelQueueSongs::mimeTypes() const {
 
 QMimeData *TableModelQueueSongs::mimeData(const QModelIndexList &indexes) const {
     auto mimeData = new QMimeData();
-    if (indexes.size() > 1) {
-        QJsonArray jArr;
-        std::for_each(indexes.begin(), indexes.end(), [&](QModelIndex index) {
-            // Just using COL_ARTIST here because it's the first column that's included in the index list
-            if (index.column() != COL_ARTIST)
-                return;
-            jArr.append(index.sibling(index.row(), 0).data().toInt());
-        });
+    if (indexes.isEmpty())
+        return mimeData;
+    QJsonArray jArr;
+    QSet<int> seenRows;
+    for (const QModelIndex &index : indexes) {
+        if (!index.isValid() || seenRows.contains(index.row()))
+            continue;
+        seenRows.insert(index.row());
+        jArr.append(index.sibling(index.row(), 0).data().toInt());
+    }
+    if (!jArr.isEmpty()) {
         QJsonDocument jDoc(jArr);
         mimeData->setData("text/queueitems", jDoc.toJson());
     }
@@ -418,6 +422,8 @@ bool TableModelQueueSongs::dropMimeData(const QMimeData *data, Qt::DropAction ac
         QJsonDocument jDoc = QJsonDocument::fromJson(data->data("text/queueitems"));
         QJsonArray jArr = jDoc.array();
         auto ids = jArr.toVariantList();
+        if (ids.isEmpty() || rowCount() <= 0)
+            return false;
         int dropRow{0};
         if (parent.row() >= 0)
             dropRow = parent.row();
@@ -425,24 +431,25 @@ bool TableModelQueueSongs::dropMimeData(const QMimeData *data, Qt::DropAction ac
             dropRow = row;
         else
             dropRow = rowCount() - 1;
-        if (getPosition(ids.at(0).toInt()) > dropRow)
+        dropRow = qBound(0, dropRow, rowCount() - 1);
+        const int firstOldPos = getPosition(ids.at(0).toInt());
+        if (firstOldPos > dropRow)
             std::reverse(ids.begin(), ids.end());
         std::for_each(ids.begin(), ids.end(), [&](auto val) {
             int oldPosition = getPosition(val.toInt());
-            if (oldPosition < dropRow && dropRow != rowCount() - 1)
-                moveSongId(val.toInt(), dropRow - 1);
-            else
-                moveSongId(val.toInt(), dropRow);
+            if (oldPosition < 0)
+                return;
+            moveSongId(val.toInt(), dropRow);
         });
         if (dropRow == rowCount() - 1) {
             // moving to bottom
-            emit qSongsMoved(dropRow - ids.size() + 1, 0, rowCount() - 1, columnCount() - 1);
-        } else if (getPosition(ids.at(0).toInt()) < dropRow) {
+            emit qSongsMoved(qMax(0, dropRow - ids.size() + 1), 0, rowCount() - 1, columnCount() - 1);
+        } else if (firstOldPos < dropRow) {
             // moving down
-            emit qSongsMoved(dropRow - ids.size(), 0, dropRow - 1, columnCount() - 1);
+            emit qSongsMoved(qMax(0, dropRow - ids.size() + 1), 0, dropRow, columnCount() - 1);
         } else {
             // moving up
-            emit qSongsMoved(dropRow, 0, dropRow + ids.size() - 1, columnCount() - 1);
+            emit qSongsMoved(dropRow, 0, qMin(rowCount() - 1, dropRow + ids.size() - 1), columnCount() - 1);
         }
         commitChanges();
         return true;

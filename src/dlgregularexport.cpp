@@ -133,7 +133,7 @@ void DlgRegularExport::exportSingers(const std::vector<int> &historySingerIds, c
             jSong.insert("songid", song.songid);
             jSong.insert("keychange", song.keyChange);
             jSong.insert("plays", song.plays);
-            jSong.insert("lastplay", song.lastPlayed.toString());
+            jSong.insert("lastplay", song.lastPlayed.toString(Qt::ISODate));
             jSongs.append(jSong);
          });
          jSinger.insert("songs", jSongs);

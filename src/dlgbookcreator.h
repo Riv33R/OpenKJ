@@ -3,7 +3,6 @@
 
 #include <QAbstractButton>
 #include <QDialog>
-#include <QTextDocument>
 #include "settings.h"
 #include <memory>
 #include <spdlog/spdlog.h>
@@ -24,6 +23,8 @@ public:
     explicit DlgBookCreator(QWidget *parent = nullptr);
     ~DlgBookCreator() override;
 
+    bool generatePdf(const QString &filename, int nCols = 2, bool interactive = false);
+
 private slots:
     void btnGenerateClicked();
     void saveFontSettings();
@@ -33,9 +34,6 @@ private:
     std::shared_ptr<spdlog::logger> m_logger;
     std::unique_ptr<Ui::DlgBookCreator> ui;
     Settings m_settings;
-    void writePdf(const QString& filename, int nCols = 2);
-    static QStringList getArtists();
-    static QStringList getTitles(const QString& artist);
     void setupConnections() const;
     void loadSettings();
 

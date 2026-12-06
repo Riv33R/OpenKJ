@@ -7,6 +7,7 @@
 #include <random>
 #include <algorithm>
 #include <QMimeData>
+#include <QSet>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSvgRenderer>
@@ -51,7 +52,7 @@ int TableModelPlaylistSongs::columnCount([[maybe_unused]]const QModelIndex &pare
 }
 
 QVariant TableModelPlaylistSongs::data(const QModelIndex &index, int role) const {
-    if (!index.isValid())
+    if (!index.isValid() || index.row() < 0 || index.row() >= static_cast<int>(m_songs.size()))
         return {};
     if (role == Qt::FontRole)
         return m_settings.applicationFont();
@@ -177,6 +178,7 @@ void TableModelPlaylistSongs::moveSong(const int oldPosition, const int newPosit
         return (songA.position < songB.position);
     });
     emit layoutChanged();
+    emit bmSongMoved(oldPosition, newPosition);
 }
 
 void TableModelPlaylistSongs::addSong(const int songId) {
@@ -325,16 +327,19 @@ QStringList TableModelPlaylistSongs::mimeTypes() const {
 
 QMimeData *TableModelPlaylistSongs::mimeData(const QModelIndexList &indexes) const {
     auto mimeData = new QMimeData();
+    if (indexes.isEmpty())
+        return mimeData;
     mimeData->setData("integer/queuepos",
-                      indexes.at(0).sibling(indexes.at(0).row(), COL_POSITION).data().toByteArray().data());
-    if (indexes.size() > 1) {
-        QJsonArray jArr;
-        std::for_each(indexes.begin(), indexes.end(), [&](QModelIndex index) {
-            // Just using 3 here because it's the first column that's included in the index list
-            if (index.column() != 3)
-                return;
-            jArr.append(index.sibling(index.row(), COL_ID).data().toInt());
-        });
+                      indexes.at(0).sibling(indexes.at(0).row(), COL_POSITION).data().toByteArray());
+    QJsonArray jArr;
+    QSet<int> seenRows;
+    for (const QModelIndex &index : indexes) {
+        if (!index.isValid() || seenRows.contains(index.row()))
+            continue;
+        seenRows.insert(index.row());
+        jArr.append(index.sibling(index.row(), COL_ID).data().toInt());
+    }
+    if (!jArr.isEmpty()) {
         QJsonDocument jDoc(jArr);
         mimeData->setData("application/plsongids", jDoc.toJson());
     }
@@ -358,6 +363,8 @@ bool TableModelPlaylistSongs::dropMimeData(const QMimeData *data, Qt::DropAction
         QJsonDocument jDoc = QJsonDocument::fromJson(data->data("application/plsongids"));
         QJsonArray jArr = jDoc.array();
         auto ids = jArr.toVariantList();
+        if (ids.isEmpty() || m_songs.empty())
+            return false;
         int droprow{0};
         if (parent.row() >= 0)
             droprow = parent.row();
@@ -365,24 +372,25 @@ bool TableModelPlaylistSongs::dropMimeData(const QMimeData *data, Qt::DropAction
             droprow = row;
         else
             droprow = static_cast<int>(m_songs.size()) - 1;
-        if (getSongPositionById(ids.at(0).toInt()) > droprow)
+        droprow = qBound(0, droprow, static_cast<int>(m_songs.size()) - 1);
+        const int firstOldPos = getSongPositionById(ids.at(0).toInt());
+        if (firstOldPos > droprow)
             std::reverse(ids.begin(), ids.end());
         std::for_each(ids.begin(), ids.end(), [&](auto val) {
             int oldPosition = getSongPositionById(val.toInt());
-            if (oldPosition < droprow && droprow != m_songs.size() - 1)
-                moveSong(oldPosition, droprow - 1);
-            else
-                moveSong(oldPosition, droprow);
+            if (oldPosition < 0)
+                return;
+            moveSong(oldPosition, droprow);
         });
         if (droprow == rowCount() - 1) {
             // moving to bottom
-            emit bmPlSongsMoved(droprow - ids.size() + 1, 0, rowCount() - 1, columnCount() - 1);
-        } else if (getSongPositionById(ids.at(0).toInt()) < droprow) {
+            emit bmPlSongsMoved(qMax(0, droprow - ids.size() + 1), 0, rowCount() - 1, columnCount() - 1);
+        } else if (firstOldPos < droprow) {
             // moving down
-            emit bmPlSongsMoved(droprow - ids.size(), 0, droprow - 1, columnCount() - 1);
+            emit bmPlSongsMoved(qMax(0, droprow - ids.size() + 1), 0, droprow, columnCount() - 1);
         } else {
             // moving up
-            emit bmPlSongsMoved(droprow, 0, droprow + ids.size() - 1, columnCount() - 1);
+            emit bmPlSongsMoved(droprow, 0, qMin(rowCount() - 1, droprow + ids.size() - 1), columnCount() - 1);
         }
         savePlaylistChanges();
         return true;

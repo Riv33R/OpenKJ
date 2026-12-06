@@ -9,26 +9,33 @@ DirectoryMonitor::DirectoryMonitor(QObject *parent, QStringList pathsToWatch) : 
     m_scanTimer.setSingleShot(true);
     connect(&m_scanTimer, &QTimer::timeout, this, &DirectoryMonitor::scanPaths);
 
-    connect(&m_pathsEnumeratedWatcher, &QFutureWatcher<int>::finished, this, &DirectoryMonitor::directoriesEnumerated);
+    connect(&m_pathsEnumeratedWatcher, &QFutureWatcher<QStringList>::finished, this, &DirectoryMonitor::directoriesEnumerated);
     auto future = QtConcurrent::run(this, &DirectoryMonitor::enumeratePathsAsync, pathsToWatch);
     m_pathsEnumeratedWatcher.setFuture(future);
 }
 
 DirectoryMonitor::~DirectoryMonitor()
 {
-    m_fsWatcher.removePaths(m_fsWatcher.directories());
+    m_cancel.store(true);
+    m_scanTimer.stop();
+    m_pathsEnumeratedWatcher.disconnect(this);
+    m_pathsEnumeratedWatcher.waitForFinished();
+    if (!m_fsWatcher.directories().isEmpty())
+        m_fsWatcher.removePaths(m_fsWatcher.directories());
 }
 
 QStringList DirectoryMonitor::enumeratePathsAsync(QStringList paths)
 {
     QStringList result;
     foreach (auto path, paths) {
+        if (m_cancel.load())
+            break;
         QFileInfo finfo(path);
         if (finfo.isDir() && finfo.isReadable())
         {
             result.append(path);
             QDirIterator it(path, QDir::AllDirs | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
-            while (it.hasNext()) {
+            while (it.hasNext() && !m_cancel.load()) {
                 result.append(it.next());
             }
         }

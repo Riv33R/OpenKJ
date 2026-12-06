@@ -22,6 +22,8 @@ int TableModelHistorySongs::columnCount([[maybe_unused]]const QModelIndex &paren
 }
 
 QVariant TableModelHistorySongs::data(const QModelIndex &index, int role) const {
+    if (!index.isValid() || index.row() < 0 || index.row() >= static_cast<int>(m_songs.size()))
+        return {};
     switch (role) {
         case Qt::FontRole:
             return m_itemFont;
@@ -269,7 +271,7 @@ std::vector<okj::HistorySong> TableModelHistorySongs::getSingerSongs(const int h
 }
 
 void TableModelHistorySongs::refresh() {
-    if (getSingerId(m_currentSinger) != -1) {
+    if (getSingerId(m_currentSinger) == -1) {
         emit layoutAboutToBeChanged();
         m_songs.clear();
         emit layoutChanged();

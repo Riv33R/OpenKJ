@@ -160,6 +160,7 @@ private:
     int m_bmSavedSongIndex{-1};
     QString m_bmSavedSongPath;
     qint64 m_bmSavedPositionMs{0};
+    bool m_karaokePlaybackActive{false};
 
     void updateIcons();
     void setupShortcuts();

@@ -478,7 +478,7 @@ void DlgSettings::onSslErrors(QNetworkReply *reply) {
     if (m_settings.requestServerIgnoreCertErrors())
         reply->ignoreSslErrors();
     else {
-        QMessageBox::warning(this, "SSL Error", "Unable to establish secure conneciton with server.");
+        QMessageBox::warning(this, tr("SSL Error"), tr("Unable to establish secure connection with server."));
     }
 }
 
@@ -591,7 +591,7 @@ void DlgSettings::on_pushButtonBrowse_clicked() {
             emit cdgBgImageChanged();
             ui->lineEditCdgBackground->setText(imageFile);
         } else {
-            QMessageBox::warning(this, tr("Image load error"), QString("Unsupported or corrupt image file."));
+            QMessageBox::warning(this, tr("Image load error"), tr("Unsupported or corrupt image file."));
         }
     }
 }

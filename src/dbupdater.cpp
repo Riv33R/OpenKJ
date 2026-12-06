@@ -343,13 +343,15 @@ void DbUpdater::DbEnumerator::prepareQuery(bool limitToPaths)
     else {
         QStringList sql_path_filter;
         for(int i = 0; i < m_parent.m_paths.size(); i++) {
-            sql_path_filter.append(QString("path LIKE :pathfilter%1").arg(i));
+            sql_path_filter.append(QString("path LIKE :pathfilter%1 ESCAPE '\\'").arg(i));
         }
 
         m_dbSongs.prepare("SELECT songid, path, CASE discid WHEN '!!DROPPED!!' THEN 1 ELSE 0 END FROM dbsongs WHERE " + sql_path_filter.join(" OR ") + " ORDER BY path");
         for(int i = 0; i < m_parent.m_paths.size(); i++) {
             auto key = QString(":pathfilter%1").arg(i);
-            m_dbSongs.bindValue(key, m_parent.m_paths[i] + "%");
+            QString escaped = m_parent.m_paths[i];
+            escaped.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+            m_dbSongs.bindValue(key, escaped + "%");
         }
     }
     m_dbSongs.exec();
@@ -446,7 +448,7 @@ void DbUpdater::fixMissingFiles(QVector<DbSongRecord> &filesMissingOnDisk, QStri
         bool matchFound = false;
         auto filenameWithoutPath = QFileInfo(missingFile.path).fileName();
         auto const lb = std::lower_bound(filesOnDiskFilenamesOnlySorted.begin(), filesOnDiskFilenamesOnlySorted.end(), filenameWithoutPath, caseInsensitiveSort);
-        if (lb->compare(filenameWithoutPath, Qt::CaseInsensitive) == 0) {
+        if (lb != filesOnDiskFilenamesOnlySorted.end() && lb->compare(filenameWithoutPath, Qt::CaseInsensitive) == 0) {
             query.bindValue(":newpath", *lb->string());
             query.bindValue(":id", missingFile.id);
 

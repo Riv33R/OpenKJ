@@ -80,9 +80,11 @@
         <button onclick="filterLetter('Г')" class="letter-btn px-2.5 py-1.5 rounded-lg border border-slate-800 bg-slate-900/80 text-slate-400 hover:text-white">Г</button>
         <button onclick="filterLetter('Д')" class="letter-btn px-2.5 py-1.5 rounded-lg border border-slate-800 bg-slate-900/80 text-slate-400 hover:text-white">Д</button>
         <button onclick="filterLetter('Е')" class="letter-btn px-2.5 py-1.5 rounded-lg border border-slate-800 bg-slate-900/80 text-slate-400 hover:text-white">Е</button>
+        <button onclick="filterLetter('Ё')" class="letter-btn px-2.5 py-1.5 rounded-lg border border-slate-800 bg-slate-900/80 text-slate-400 hover:text-white">Ё</button>
         <button onclick="filterLetter('Ж')" class="letter-btn px-2.5 py-1.5 rounded-lg border border-slate-800 bg-slate-900/80 text-slate-400 hover:text-white">Ж</button>
         <button onclick="filterLetter('З')" class="letter-btn px-2.5 py-1.5 rounded-lg border border-slate-800 bg-slate-900/80 text-slate-400 hover:text-white">З</button>
         <button onclick="filterLetter('И')" class="letter-btn px-2.5 py-1.5 rounded-lg border border-slate-800 bg-slate-900/80 text-slate-400 hover:text-white">И</button>
+        <button onclick="filterLetter('Й')" class="letter-btn px-2.5 py-1.5 rounded-lg border border-slate-800 bg-slate-900/80 text-slate-400 hover:text-white">Й</button>
         <button onclick="filterLetter('К')" class="letter-btn px-2.5 py-1.5 rounded-lg border border-slate-800 bg-slate-900/80 text-slate-400 hover:text-white">К</button>
         <button onclick="filterLetter('Л')" class="letter-btn px-2.5 py-1.5 rounded-lg border border-slate-800 bg-slate-900/80 text-slate-400 hover:text-white">Л</button>
         <button onclick="filterLetter('М')" class="letter-btn px-2.5 py-1.5 rounded-lg border border-slate-800 bg-slate-900/80 text-slate-400 hover:text-white">М</button>
@@ -98,6 +100,8 @@
         <button onclick="filterLetter('Ц')" class="letter-btn px-2.5 py-1.5 rounded-lg border border-slate-800 bg-slate-900/80 text-slate-400 hover:text-white">Ц</button>
         <button onclick="filterLetter('Ч')" class="letter-btn px-2.5 py-1.5 rounded-lg border border-slate-800 bg-slate-900/80 text-slate-400 hover:text-white">Ч</button>
         <button onclick="filterLetter('Ш')" class="letter-btn px-2.5 py-1.5 rounded-lg border border-slate-800 bg-slate-900/80 text-slate-400 hover:text-white">Ш</button>
+        <button onclick="filterLetter('Щ')" class="letter-btn px-2.5 py-1.5 rounded-lg border border-slate-800 bg-slate-900/80 text-slate-400 hover:text-white">Щ</button>
+        <button onclick="filterLetter('Ы')" class="letter-btn px-2.5 py-1.5 rounded-lg border border-slate-800 bg-slate-900/80 text-slate-400 hover:text-white">Ы</button>
         <button onclick="filterLetter('Э')" class="letter-btn px-2.5 py-1.5 rounded-lg border border-slate-800 bg-slate-900/80 text-slate-400 hover:text-white">Э</button>
         <button onclick="filterLetter('Ю')" class="letter-btn px-2.5 py-1.5 rounded-lg border border-slate-800 bg-slate-900/80 text-slate-400 hover:text-white">Ю</button>
         <button onclick="filterLetter('Я')" class="letter-btn px-2.5 py-1.5 rounded-lg border border-slate-800 bg-slate-900/80 text-slate-400 hover:text-white">Я</button>
@@ -208,12 +212,16 @@
               </div>
             </div>
             <div class="flex items-center space-x-2 flex-shrink-0">
-              <span class="text-[10px] px-2 py-0.5 rounded font-mono font-semibold bg-slate-800 text-slate-400 border border-slate-700">${ext}</span>
-              <button onclick="copySong('${escapeQuote(song.artist)}', '${escapeQuote(song.title)}', this)" title="Скопировать название" class="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800 transition">
+              <span class="text-[10px] px-2 py-0.5 rounded font-mono font-semibold bg-slate-800 text-slate-400 border border-slate-700">${escapeHtml(ext)}</span>
+              <button type="button" title="Скопировать название" class="copy-song-btn text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800 transition">
                 <i class="fa-regular fa-copy"></i>
               </button>
             </div>
           `;
+          const copyBtn = item.querySelector('.copy-song-btn');
+          if (copyBtn) {
+            copyBtn.addEventListener('click', () => copySong(song.artist || '', song.title || '', copyBtn));
+          }
           list.appendChild(item);
         });
       } catch (e) {
@@ -232,11 +240,28 @@
 
     function copySong(artist, title, btn) {
       const text = `${artist} — ${title}`;
-      navigator.clipboard.writeText(text).then(() => {
+      const markCopied = () => {
         const icon = btn.querySelector('i');
-        icon.className = 'fa-solid fa-check text-emerald-400';
-        setTimeout(() => { icon.className = 'fa-regular fa-copy'; }, 1500);
-      });
+        if (icon) {
+          icon.className = 'fa-solid fa-check text-emerald-400';
+          setTimeout(() => { icon.className = 'fa-regular fa-copy'; }, 1500);
+        }
+      };
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(markCopied).catch(() => {});
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        try {
+          if (document.execCommand('copy')) markCopied();
+        } catch (e) {}
+        document.body.removeChild(ta);
+      }
     }
 
     function openSyncModal() {

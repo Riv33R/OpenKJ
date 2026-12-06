@@ -26,7 +26,10 @@
 
 #ifdef Q_OS_WIN
 #include <windows.h>
+#include <shellapi.h>
 #include <winhttp.h>
+#include <algorithm>
+#include <vector>
 #ifndef WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
 #define WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY 4
 #endif
@@ -96,11 +99,11 @@ bool winHttpOpenGetRequest(const QString &urlStr,
     URL_COMPONENTS urlComp{};
     urlComp.dwStructSize = sizeof(urlComp);
     wchar_t hostBuf[512]{};
-    wchar_t pathBuf[2048]{};
+    std::vector<wchar_t> pathBuf(std::max<size_t>(2048, wUrl.size() + 64), 0);
     urlComp.lpszHostName = hostBuf;
     urlComp.dwHostNameLength = _countof(hostBuf);
-    urlComp.lpszUrlPath = pathBuf;
-    urlComp.dwUrlPathLength = _countof(pathBuf);
+    urlComp.lpszUrlPath = pathBuf.data();
+    urlComp.dwUrlPathLength = static_cast<DWORD>(pathBuf.size());
 
     if (!WinHttpCrackUrl(wUrl.c_str(), 0, 0, &urlComp)) {
         errorOut = QString("Некорректный URL: %1").arg(urlStr);
@@ -128,7 +131,7 @@ bool winHttpOpenGetRequest(const QString &urlStr,
     }
 
     const DWORD flags = (urlComp.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
-    const wchar_t *pathPtr = (pathBuf[0] != L'\0') ? pathBuf : L"/";
+    const wchar_t *pathPtr = (pathBuf[0] != L'\0') ? pathBuf.data() : L"/";
     hRequest.h = WinHttpOpenRequest(hConnect.h, L"GET", pathPtr, nullptr,
                                     WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
     if (!hRequest.h) {
@@ -513,27 +516,31 @@ void UpdateChecker::downloadFile(const QString &url,
 
 #ifdef Q_OS_WIN
     auto cancelled = std::make_shared<std::atomic_bool>(false);
+    auto lastReportedPct = std::make_shared<std::atomic_int>(-1);
     connect(progress, &QProgressDialog::canceled, this, [cancelled]() {
         cancelled->store(true);
     });
 
     QPointer<UpdateChecker> self(this);
     QPointer<QProgressDialog> progPtr(progress);
-    QtConcurrent::run([self, progPtr, url, destPath, expectedSha256, runSilentInstaller, cancelled]() {
+    QtConcurrent::run([self, progPtr, url, destPath, expectedSha256, runSilentInstaller, cancelled, lastReportedPct]() {
         QString err;
         const bool ok = winHttpDownloadFile(
                 url,
                 destPath,
                 cancelled,
-                [progPtr](qint64 received, qint64 total) {
+                [progPtr, lastReportedPct](qint64 received, qint64 total) {
                     if (!progPtr)
                         return;
-                    QMetaObject::invokeMethod(progPtr.data(), [progPtr, received, total]() {
+                    const int pct = (total > 0) ? static_cast<int>((received * 100) / total) : -2;
+                    if (lastReportedPct->exchange(pct) == pct)
+                        return;
+                    QMetaObject::invokeMethod(progPtr.data(), [progPtr, pct]() {
                         if (!progPtr)
                             return;
-                        if (total > 0) {
+                        if (pct >= 0) {
                             progPtr->setMaximum(100);
-                            progPtr->setValue(static_cast<int>((received * 100) / total));
+                            progPtr->setValue(pct);
                         } else {
                             progPtr->setMaximum(0);
                         }
@@ -564,10 +571,21 @@ void UpdateChecker::downloadFile(const QString &url,
                 return;
             }
             if (runSilentInstaller) {
-                const QStringList args{"/SILENT", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"};
-                if (!QProcess::startDetached(destPath, args)) {
-                    QMessageBox::warning(self->m_parentWidget, tr("Ошибка запуска"),
-                                         tr("Не удалось запустить установщик:\n%1").arg(destPath));
+                const std::wstring wFile = QDir::toNativeSeparators(destPath).toStdWString();
+                const std::wstring wParams = L"/SILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS";
+                SHELLEXECUTEINFOW sei{};
+                sei.cbSize = sizeof(sei);
+                sei.fMask = SEE_MASK_NOASYNC;
+                sei.lpVerb = L"runas";
+                sei.lpFile = wFile.c_str();
+                sei.lpParameters = wParams.c_str();
+                sei.nShow = SW_SHOWNORMAL;
+                if (!ShellExecuteExW(&sei)) {
+                    const DWORD lastErr = GetLastError();
+                    if (lastErr != ERROR_CANCELLED) {
+                        QMessageBox::warning(self->m_parentWidget, tr("Ошибка запуска"),
+                                             tr("Не удалось запустить установщик:\n%1").arg(destPath));
+                    }
                     return;
                 }
                 QApplication::quit();

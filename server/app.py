@@ -21,9 +21,26 @@ KARAOKE_EXTS = {'.mp4', '.mkv', '.avi', '.webm', '.cdg', '.zip', '.mp3'}
 BREAK_EXTS = {'.mp3', '.flac', '.ogg', '.wav', '.m4a'}
 
 
+def _unicode_lower(val):
+    return val.lower() if isinstance(val, str) else val
+
+
+def _unicode_upper(val):
+    return val.upper() if isinstance(val, str) else val
+
+
+def _unicode_nocase_collation(a, b):
+    al = (a or '').lower()
+    bl = (b or '').lower()
+    return (al > bl) - (al < bl)
+
+
 def get_db():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
+    conn.create_function("LOWER_U", 1, _unicode_lower)
+    conn.create_function("UPPER_U", 1, _unicode_upper)
+    conn.create_collation("UNICODE_NOCASE", _unicode_nocase_collation)
     return conn
 
 
@@ -66,6 +83,7 @@ def scan_media():
         return 0, 0
     found_count = 0
     added_count = 0
+    seen_paths = set()
 
     with closing(get_db()) as conn:
         for root, _, files in os.walk(MEDIA_DIR):
@@ -74,6 +92,7 @@ def scan_media():
                 if ext in KARAOKE_EXTS:
                     found_count += 1
                     rel_path = os.path.relpath(os.path.join(root, f), MEDIA_DIR)
+                    seen_paths.add(rel_path)
                     artist, title, _ = parse_filename_meta(f)
                     cur = conn.execute(
                         'INSERT OR IGNORE INTO songs (artist, title, filename, filepath) VALUES (?, ?, ?, ?)',
@@ -81,8 +100,38 @@ def scan_media():
                     )
                     if cur.rowcount > 0:
                         added_count += 1
+        existing_rows = conn.execute('SELECT id, filepath FROM songs').fetchall()
+        stale_ids = [(row['id'],) for row in existing_rows if row['filepath'] not in seen_paths]
+        if stale_ids:
+            conn.executemany('DELETE FROM songs WHERE id = ?', stale_ids)
         conn.commit()
+    invalidate_v1_catalog_cache()
     return found_count, added_count
+
+
+_V1_CATALOG_CACHE = {"tracks": None, "by_id": None, "ts": 0.0}
+_V1_CACHE_TTL = 60.0
+
+
+def invalidate_v1_catalog_cache():
+    _V1_CATALOG_CACHE["tracks"] = None
+    _V1_CATALOG_CACHE["by_id"] = None
+    _V1_CATALOG_CACHE["ts"] = 0.0
+
+
+def get_v1_catalog(force_refresh: bool = False):
+    now = time.time()
+    if (
+        not force_refresh
+        and _V1_CATALOG_CACHE["tracks"] is not None
+        and (now - _V1_CATALOG_CACHE["ts"]) < _V1_CACHE_TTL
+    ):
+        return _V1_CATALOG_CACHE["tracks"], _V1_CATALOG_CACHE["by_id"]
+    tracks, by_id = build_v1_catalog()
+    _V1_CATALOG_CACHE["tracks"] = tracks
+    _V1_CATALOG_CACHE["by_id"] = by_id
+    _V1_CATALOG_CACHE["ts"] = now
+    return tracks, by_id
 
 
 def build_v1_catalog():
@@ -157,7 +206,11 @@ def api_songs():
     init_db()
     q = request.args.get('q', '').strip()
     letter = request.args.get('letter', '').strip().upper()
-    limit = int(request.args.get('limit', 200))
+    try:
+        limit = int(request.args.get('limit', 200))
+    except (TypeError, ValueError):
+        limit = 200
+    limit = max(1, min(limit, 500))
 
     with closing(get_db()) as conn:
         query = 'SELECT id, artist, title, filename FROM songs'
@@ -165,23 +218,24 @@ def api_songs():
         conditions = []
 
         if q:
-            pattern = f'%{q}%'
-            conditions.append('(artist LIKE ? OR title LIKE ?)')
-            params.extend([pattern, pattern])
+            for term in q.split():
+                pattern = f'%{term.lower()}%'
+                conditions.append('(LOWER_U(artist) LIKE ? OR LOWER_U(title) LIKE ?)')
+                params.extend([pattern, pattern])
 
         if letter:
             if letter == 'A-Z':
-                conditions.append("UPPER(SUBSTR(artist, 1, 1)) BETWEEN 'A' AND 'Z'")
+                conditions.append("UPPER_U(SUBSTR(artist, 1, 1)) BETWEEN 'A' AND 'Z'")
             elif letter == '0-9':
                 conditions.append("SUBSTR(artist, 1, 1) BETWEEN '0' AND '9'")
             else:
-                conditions.append("UPPER(SUBSTR(artist, 1, 1)) = ?")
+                conditions.append("UPPER_U(SUBSTR(artist, 1, 1)) = ?")
                 params.append(letter)
 
         if conditions:
             query += ' WHERE ' + ' AND '.join(conditions)
 
-        query += ' ORDER BY artist COLLATE NOCASE, title COLLATE NOCASE LIMIT ?'
+        query += ' ORDER BY artist COLLATE UNICODE_NOCASE, title COLLATE UNICODE_NOCASE LIMIT ?'
         params.append(limit)
 
         cur = conn.execute(query, params)
@@ -216,15 +270,15 @@ def api_scan():
 def api_v1_health():
     if not check_bearer_auth():
         return jsonify({'error': 'Unauthorized'}), 401
-    tracks, _ = build_v1_catalog()
-    return jsonify({'status': 'ok', 'tracks': len(tracks), 'last_scan': int(time.time())})
+    tracks, _ = get_v1_catalog()
+    return jsonify({'status': 'ok', 'tracks': len(tracks), 'last_scan': int(_V1_CATALOG_CACHE["ts"] or time.time())})
 
 
 @app.route('/api/v1/catalog', methods=['GET'])
 def api_v1_catalog():
     if not check_bearer_auth():
         return jsonify({'error': 'Unauthorized'}), 401
-    tracks, _ = build_v1_catalog()
+    tracks, _ = get_v1_catalog()
     return jsonify({'version': 1, 'generated_at': int(time.time()), 'tracks': tracks})
 
 
@@ -233,7 +287,7 @@ def api_v1_rescan():
     if not check_bearer_auth():
         return jsonify({'error': 'Unauthorized'}), 401
     scan_media()
-    tracks, _ = build_v1_catalog()
+    tracks, _ = get_v1_catalog(force_refresh=True)
     return jsonify({'status': 'ok', 'tracks': len(tracks)})
 
 
@@ -241,8 +295,11 @@ def api_v1_rescan():
 def api_v1_download(track_id):
     if not check_bearer_auth():
         return jsonify({'error': 'Unauthorized'}), 401
-    _, by_id = build_v1_catalog()
+    _, by_id = get_v1_catalog()
     item = by_id.get(track_id)
+    if item is None:
+        _, by_id = get_v1_catalog(force_refresh=True)
+        item = by_id.get(track_id)
     if item is None:
         return jsonify({'error': 'Track not found'}), 404
     entry, file_path = item
@@ -266,11 +323,11 @@ def openkj_api():
         return jsonify({'command': command, 'accepting': False})
 
     if command == 'search':
-        search_str = data.get('searchString', '')
+        search_str = (data.get('searchString') or '').strip()
         with closing(get_db()) as conn:
-            pattern = f'%{search_str}%'
+            pattern = f'%{search_str.lower()}%'
             cur = conn.execute(
-                'SELECT id as song_id, artist, title FROM songs WHERE artist LIKE ? OR title LIKE ? LIMIT 100',
+                'SELECT id as song_id, artist, title FROM songs WHERE LOWER_U(artist) LIKE ? OR LOWER_U(title) LIKE ? LIMIT 100',
                 (pattern, pattern)
             )
             results = [dict(row) for row in cur.fetchall()]

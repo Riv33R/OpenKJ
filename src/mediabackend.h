@@ -112,6 +112,8 @@ public:
     qint64 position();
     qint64 duration();
     State state();
+    [[nodiscard]] bool isStarting() const { return m_playPending.load(); }
+    [[nodiscard]] bool isIdle() { return !m_playPending.load() && state() == StoppedState; }
     QStringList getOutputDevices();
     static QString msToMMSS(const qint64 &msec)
     {
@@ -221,6 +223,7 @@ private:
     bool m_videoAccelEnabled{false};
     QPointer<AudioFader> m_fader;
     std::atomic<GstState> m_currentState { GST_STATE_NULL };
+    std::atomic<bool> m_playPending { false };
 
     void buildPipeline();
     void buildVideoSinkBin();

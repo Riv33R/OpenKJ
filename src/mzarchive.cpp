@@ -178,7 +178,7 @@ bool MzArchive::extractCdg(const QString& destPath, const QString& destFile)
         {
             m_logger->warn("{} Failed to extract cdg file", m_loggingPrefix);
             auto err = mz_zip_get_error_string(mz_zip_get_last_error(&archive));
-            m_logger->warn("{} Unzip error: ", m_loggingPrefix, err);
+            m_logger->warn("{} Unzip error: {}", m_loggingPrefix, err);
             mz_zip_reader_end(&archive);
             return false;
         }

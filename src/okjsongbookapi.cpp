@@ -40,7 +40,6 @@ OKJSongbookAPI::OKJSongbookAPI(QObject *parent) : QObject(parent)
     timer = new QTimer(this);
     timer->setInterval(m_settings.requestServerInterval() * 1000);
     alertTimer = new QTimer(this);
-    alertTimer->start(600000);
     manager = new QNetworkAccessManager(this);
     connect(manager, &QNetworkAccessManager::sslErrors, this, &OKJSongbookAPI::onSslErrors);
     connect(manager, &QNetworkAccessManager::finished, this, &OKJSongbookAPI::onNetworkReply);
@@ -55,8 +54,9 @@ OKJSongbookAPI::OKJSongbookAPI(QObject *parent) : QObject(parent)
         getEntitledSystemCount();
         refreshVenues();
         alertCheck();
+        timer->start();
+        alertTimer->start(600000);
     }
-    timer->start();
 }
 
 void OKJSongbookAPI::startLocalHttpServer()
@@ -100,7 +100,10 @@ QString OKJSongbookAPI::localServerUrl() const
             continue;
         QString humanName = iface.humanReadableName().toLower();
         if (humanName.contains("virtual") || humanName.contains("vmware") || humanName.contains("vbox") ||
-            humanName.contains("wsl") || humanName.contains("hyper-v") || humanName.contains("docker"))
+            humanName.contains("wsl") || humanName.contains("hyper-v") || humanName.contains("docker") ||
+            humanName.contains("vethernet") || humanName.contains("vpn") || humanName.contains("wireguard") ||
+            humanName.contains("tailscale") || humanName.contains("zerotier") || humanName.contains("hamachi") ||
+            humanName.contains("tap-") || humanName.contains("tun") || humanName.contains("radmin"))
             continue;
 
         for (const QNetworkAddressEntry &entry : iface.addressEntries())
@@ -109,7 +112,7 @@ QString OKJSongbookAPI::localServerUrl() const
             if (addr.protocol() != QAbstractSocket::IPv4Protocol || addr.isLoopback())
                 continue;
             QString ipStr = addr.toString();
-            if (ipStr.startsWith("169.254."))
+            if (ipStr.startsWith("169.254.") || ipStr.startsWith("192.168.56.") || ipStr.startsWith("100.64."))
                 continue;
 
             int priority = 1;
@@ -284,14 +287,15 @@ void OKJSongbookAPI::processHttpRequest(QTcpSocket *socket, const QByteArray &ra
     if (method == "GET" && path == "/api/songs")
     {
         QString q = query.queryItemValue("q", QUrl::FullyDecoded).trimmed();
-        int limit = std::clamp(query.queryItemValue("limit").toInt(), 10, 100);
-        if (limit <= 0)
-            limit = 60;
+        bool okLimit = false;
+        int rawLimit = query.queryItemValue("limit").toInt(&okLimit);
+        int limit = okLimit ? std::clamp(rawLimit, 10, 100) : 60;
 
         QSqlQuery sqlQuery;
+        QStringList terms;
         if (q.isEmpty())
         {
-            sqlQuery.prepare("SELECT songid, artist, title, discid, duration FROM dbsongs "
+            sqlQuery.prepare("SELECT songid, artist, title, discid, duration, searchstring FROM dbsongs "
                              "WHERE discid != '!!DROPPED!!' AND discid != '!!BAD!!' "
                              "ORDER BY artist COLLATE NOCASE ASC, title COLLATE NOCASE ASC LIMIT :lim");
             sqlQuery.bindValue(":lim", limit);
@@ -300,20 +304,10 @@ void OKJSongbookAPI::processHttpRequest(QTcpSocket *socket, const QByteArray &ra
         {
             if (m_settings.ignoreAposInSearch())
                 q.remove('\'');
-            QStringList terms = q.split(' ', Qt::SkipEmptyParts);
-            QString sql = "SELECT songid, artist, title, discid, duration FROM dbsongs "
-                          "WHERE discid != '!!DROPPED!!' AND discid != '!!BAD!!'";
-            for (int i = 0; i < terms.size(); ++i)
-            {
-                sql += QString(" AND searchstring LIKE :term%1").arg(i);
-            }
-            sql += " ORDER BY artist COLLATE NOCASE ASC, title COLLATE NOCASE ASC LIMIT :lim";
-            sqlQuery.prepare(sql);
-            for (int i = 0; i < terms.size(); ++i)
-            {
-                sqlQuery.bindValue(QString(":term%1").arg(i), "%" + terms[i] + "%");
-            }
-            sqlQuery.bindValue(":lim", limit);
+            terms = q.split(' ', Qt::SkipEmptyParts);
+            sqlQuery.prepare("SELECT songid, artist, title, discid, duration, searchstring FROM dbsongs "
+                             "WHERE discid != '!!DROPPED!!' AND discid != '!!BAD!!' "
+                             "ORDER BY artist COLLATE NOCASE ASC, title COLLATE NOCASE ASC");
         }
 
         QJsonArray songsArr;
@@ -321,6 +315,23 @@ void OKJSongbookAPI::processHttpRequest(QTcpSocket *socket, const QByteArray &ra
         {
             while (sqlQuery.next())
             {
+                if (!terms.isEmpty())
+                {
+                    QString haystack = sqlQuery.value(5).toString();
+                    if (haystack.isEmpty())
+                        haystack = sqlQuery.value(1).toString() + " " + sqlQuery.value(2).toString() + " " + sqlQuery.value(3).toString();
+                    if (m_settings.ignoreAposInSearch())
+                        haystack.remove('\'');
+                    bool allMatch = true;
+                    for (const QString &t : terms) {
+                        if (!haystack.contains(t, Qt::CaseInsensitive)) {
+                            allMatch = false;
+                            break;
+                        }
+                    }
+                    if (!allMatch)
+                        continue;
+                }
                 QJsonObject so;
                 so["id"] = sqlQuery.value(0).toInt();
                 so["artist"] = sqlQuery.value(1).toString();
@@ -337,6 +348,8 @@ void OKJSongbookAPI::processHttpRequest(QTcpSocket *socket, const QByteArray &ra
                     so["duration"] = "";
                 }
                 songsArr.append(so);
+                if (songsArr.size() >= limit)
+                    break;
             }
         }
         QJsonObject resp;
@@ -1256,6 +1269,9 @@ void OKJSongbookAPI::onTestSslErrors(QNetworkReply *reply, QList<QSslError> erro
 
 void OKJSongbookAPI::onNetworkReply(QNetworkReply *reply)
 {
+    if (!reply)
+        return;
+    reply->deleteLater();
     if (m_settings.requestServerIgnoreCertErrors())
         reply->ignoreSslErrors();
     if (reply->error() != QNetworkReply::NoError)

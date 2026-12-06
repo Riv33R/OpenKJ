@@ -179,6 +179,8 @@ void TableModelKaraokeSourceDirs::addSourceDir(QString dirpath, int pattern, int
 
 void TableModelKaraokeSourceDirs::delSourceDir(int index)
 {
+    if (index < 0 || index >= mydata.size())
+        return;
     int dbid = mydata.at(index).getIndex();
     QSqlQuery query;
     query.exec("DELETE FROM sourceDirs WHERE ROWID == " + QString::number(dbid));
@@ -195,6 +197,8 @@ int TableModelKaraokeSourceDirs::size()
 
 SourceDir TableModelKaraokeSourceDirs::getDirByIndex(int index)
 {
+    if (index < 0 || index >= mydata.size())
+        return SourceDir();
     return mydata.at(index);
 }
 
@@ -203,7 +207,7 @@ SourceDir TableModelKaraokeSourceDirs::getDirByPath(const QString& path)
     loadFromDB();
     QFileInfo fileInfo(path);
     QDir dir = fileInfo.absoluteDir();
-    while (dir.absolutePath() != dir.rootPath())
+    while (true)
     {
         for (const auto & i : mydata)
         {
@@ -213,7 +217,8 @@ SourceDir TableModelKaraokeSourceDirs::getDirByPath(const QString& path)
                 return i;
             }
         }
-        dir.cdUp();
+        if (dir.absolutePath() == dir.rootPath() || !dir.cdUp())
+            break;
     }
     m_logger->debug("{} No match found - {}", m_loggingPrefix, path);
     return SourceDir();

@@ -307,6 +307,7 @@ void MediaBackend::play()
 
     resetVideoSinks();
 
+    m_playPending = true;
     gst_element_set_state(m_pipeline, GST_STATE_PLAYING);
     setEnforceAspectRatio(m_settings.enforceAspectRatio());
     forceVideoExpose();
@@ -316,6 +317,7 @@ void MediaBackend::resetPipeline()
 {
     // Stop pipeline
     gst_element_set_state(m_pipeline, GST_STATE_NULL);
+    m_playPending = false;
 
     m_hasVideo = false;
     m_pauseOnFadeOut = false;
@@ -392,6 +394,7 @@ void MediaBackend::patchPipelineSinks()
 
 void MediaBackend::pause()
 {
+    m_playPending = false;
     if (m_fade)
         fadeOut();
     gst_element_set_state(m_pipeline, GST_STATE_PAUSED);
@@ -444,7 +447,7 @@ void MediaBackend::setVolume(const int &volume)
 void MediaBackend::stop(const bool &skipFade)
 {
     m_logger->info("{} Stop requested", m_loggingPrefix);
-    if (state() == MediaBackend::StoppedState)
+    if (!m_playPending && state() == MediaBackend::StoppedState)
     {
         m_logger->debug("{} Backend already in stopped state, aborting", m_loggingPrefix);
         emit stateChanged(MediaBackend::StoppedState);
@@ -616,6 +619,7 @@ void MediaBackend::gstBusFunc(GstMessage *message)
             gst_message_parse_error(message, &err, &debug);
             m_logger->error("{} [GStreamer] {}", m_loggingPrefix, err->message);
             m_logger->debug("{} [GStreamer] {}", m_loggingPrefix, debug);
+            m_playPending = false;
             if (QString(err->message) == "Your GStreamer installation is missing a plug-in.")
             {
                 QString player = (m_objName == "KAR") ? "karaoke" : "break music";
@@ -664,6 +668,7 @@ void MediaBackend::gstBusFunc(GstMessage *message)
             {
                 case GST_STATE_PLAYING:
                 {
+                    m_playPending = false;
                     m_logger->debug("{} GStreamer reported state change to Playing", m_loggingPrefix);
                     qint64 dur = duration();
                     if (dur > 0)
@@ -703,6 +708,7 @@ void MediaBackend::gstBusFunc(GstMessage *message)
         {
             if (message->src != (GstObject *)m_pipeline) break;
             m_logger->debug("{} GStreamer reported state change to EndOfMedia", m_loggingPrefix);
+            m_playPending = false;
             emit stateChanged(EndOfMediaState);
             m_currentState = GST_STATE_NULL;
             break;
@@ -1109,6 +1115,7 @@ void MediaBackend::padAddedToDecoder_cb(GstElement *element,  GstPad *pad, gpoin
 void MediaBackend::stopPipeline()
 {
     gst_element_set_state(m_pipeline, GST_STATE_NULL);
+    m_playPending = false;
     m_currentState = GST_STATE_NULL;
     m_hasVideo = false;
     m_pauseOnFadeOut = false;

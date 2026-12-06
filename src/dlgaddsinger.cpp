@@ -19,11 +19,11 @@ DlgAddSinger::~DlgAddSinger() = default;
 
 void DlgAddSinger::addSinger() {
     if (m_rotModel.singerExists(ui->lineEditName->text())) {
-        QMessageBox::warning(this, "Unable to add singer", "A singer with the same name already exists.");
+        QMessageBox::warning(this, tr("Unable to add singer"), tr("A singer with the same name already exists."));
         return;
     }
     if (ui->lineEditName->text() == "") {
-        QMessageBox::warning(this, "Missing required field", "You must enter a singer name.");
+        QMessageBox::warning(this, tr("Missing required field"), tr("You must enter a singer name."));
         return;
     }
     int newSingerId = m_rotModel.singerAdd(ui->lineEditName->text(), ui->cbxPosition->currentIndex());

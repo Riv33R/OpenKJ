@@ -103,25 +103,27 @@ void AudioRecorder::processGstMessage() {
                 case GST_MESSAGE_STATE_CHANGED:
                     break;
                 case GST_MESSAGE_WARNING:
-                case GST_MESSAGE_ERROR:
-                    GError *err;
-                    gchar *debug;
+                case GST_MESSAGE_ERROR: {
+                    GError *err = nullptr;
+                    gchar *debug = nullptr;
                     if (message->type == GST_MESSAGE_WARNING) {
                         gst_message_parse_warning(message, &err, &debug);
-                        logger->warn("{} [gstreamer] {}", m_loggingPrefix, err->message);
+                        logger->warn("{} [gstreamer] {}", m_loggingPrefix, err ? err->message : "unknown warning");
                     } else {
                         gst_message_parse_error(message, &err, &debug);
-                        logger->error("{} [gstreamer] {}", m_loggingPrefix, err->message);
+                        logger->error("{} [gstreamer] {}", m_loggingPrefix, err ? err->message : "unknown error");
                     }
-                    logger->debug("{} [gstreamer] {}", m_loggingPrefix, debug);
-                    gst_message_unref(message);
-                    g_error_free(err);
+                    if (debug)
+                        logger->debug("{} [gstreamer] {}", m_loggingPrefix, debug);
+                    if (err)
+                        g_error_free(err);
                     g_free(debug);
                     break;
+                }
                 default:
                     logger->debug("{} [gstreamer] Unhandled GStreamer msg received - Element: {} - Type: {} - Name: {}",
                                   m_loggingPrefix,
-                                  message->src->name,
+                                  (message->src && message->src->name) ? message->src->name : "<null>",
                                   GST_MESSAGE_TYPE(message),
                                   GST_MESSAGE_TYPE_NAME(message)
                     );

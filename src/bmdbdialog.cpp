@@ -106,9 +106,9 @@ void BmDbDialog::pushButtonUpdateAllClicked() {
 }
 
 void BmDbDialog::pushButtonClearDbClicked() {
-    QMessageBox msgBox(QMessageBox::Warning, "Are you sure?",
-                       "Clearing the database will also clear all playlists.  If you have not already done so, "
-                       "you may want to export your playlists before performing this operation.",
+    QMessageBox msgBox(QMessageBox::Warning, tr("Are you sure?"),
+                       tr("Clearing the database will also clear all playlists.  If you have not already done so, "
+                          "you may want to export your playlists before performing this operation."),
                        QMessageBox::Cancel | QMessageBox::Yes);
     if (msgBox.exec() != QMessageBox::Yes)
         return;

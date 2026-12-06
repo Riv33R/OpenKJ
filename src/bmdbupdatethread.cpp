@@ -78,49 +78,51 @@ QStringList BmDbUpdateThread::findMediaFiles(const QString& directory)
 
 void BmDbUpdateThread::run()
 {
-    database.open();
-    qInfo() << database.lastError();
-    TagReader reader;
-    emit progressChanged(0, 0);
-    emit progressMessage("Getting list of files in " + m_path);
-    emit stateChanged("Finding media files...");
-    QStringList files = findMediaFiles(m_path);
-    emit progressMessage("Found " + QString::number(files.size()) + " files.");
-    QSqlQuery query(database);
-    emit stateChanged("Getting metadata and adding songs to the database");
-    emit progressMessage("Getting metadata and adding songs to the database");
-    qInfo() << "Setting sqlite synchronous mode to OFF";
-    query.exec("PRAGMA synchronous=OFF");
-    qInfo() << query.lastError();
-    qInfo() << "Increasing sqlite cache size";
-    query.exec("PRAGMA cache_size=500000");
-    qInfo() << query.lastError();
-    query.exec("PRAGMA temp_store=2");
-    qInfo() << "Beginning transaction";
-    query.exec("BEGIN TRANSACTION");
-    qInfo() << query.lastError();
-    query.prepare("INSERT OR IGNORE INTO bmsongs (artist,title,path,filename,duration,searchstring) VALUES(:artist, :title, :path, :filename, :duration, :searchstring)");
-    for (int i=0; i < files.size(); i++)
+    const QString dbName = QSqlDatabase::database().databaseName();
+    const QString connName = QString("bmdb_updater_%1").arg(reinterpret_cast<quintptr>(QThread::currentThreadId()));
     {
-        QFileInfo fi(files.at(i));
-        emit progressMessage("Processing file: " + fi.fileName());
-        reader.setMedia(files.at(i));
-        QString duration = QString::number(reader.getDuration() / 1000);
-        QString artist = reader.getArtist();
-        QString title = reader.getTitle();
-        query.bindValue(":artist", artist);
-        query.bindValue(":title", title);
-        query.bindValue(":path", files.at(i));
-        query.bindValue(":filename", files.at(i));
-        query.bindValue(":duration", duration);
-        query.bindValue(":searchstring", artist + title + files.at(i));
-        query.exec();
-        emit progressChanged(i + 1, files.size());
+        QSqlDatabase threadDb = QSqlDatabase::addDatabase("QSQLITE", connName);
+        threadDb.setDatabaseName(dbName);
+        if (!threadDb.open()) {
+            qWarning() << "BmDbUpdateThread: failed to open thread DB:" << threadDb.lastError();
+        } else {
+            TagReader reader;
+            emit progressChanged(0, 0);
+            emit progressMessage("Getting list of files in " + m_path);
+            emit stateChanged("Finding media files...");
+            QStringList files = findMediaFiles(m_path);
+            emit progressMessage("Found " + QString::number(files.size()) + " files.");
+            QSqlQuery query(threadDb);
+            emit stateChanged("Getting metadata and adding songs to the database");
+            emit progressMessage("Getting metadata and adding songs to the database");
+            query.exec("PRAGMA synchronous=OFF");
+            query.exec("PRAGMA cache_size=500000");
+            query.exec("PRAGMA temp_store=2");
+            query.exec("BEGIN TRANSACTION");
+            query.prepare("INSERT OR IGNORE INTO bmsongs (artist,title,path,filename,duration,searchstring) VALUES(:artist, :title, :path, :filename, :duration, :searchstring)");
+            for (int i=0; i < files.size(); i++)
+            {
+                QFileInfo fi(files.at(i));
+                emit progressMessage("Processing file: " + fi.fileName());
+                reader.setMedia(files.at(i));
+                QString duration = QString::number(reader.getDuration() / 1000);
+                QString artist = reader.getArtist();
+                QString title = reader.getTitle();
+                query.bindValue(":artist", artist);
+                query.bindValue(":title", title);
+                query.bindValue(":path", files.at(i));
+                query.bindValue(":filename", fi.fileName());
+                query.bindValue(":duration", duration);
+                query.bindValue(":searchstring", artist + " " + title + " " + fi.fileName());
+                query.exec();
+                emit progressChanged(i + 1, files.size());
+            }
+            query.exec("COMMIT TRANSACTION");
+            emit progressMessage("Finished processing files for directory: " + m_path);
+            threadDb.close();
+        }
     }
-    query.exec("COMMIT TRANSACTION");
-    qInfo() << query.lastError();
-    emit progressMessage("Finished processing files for directory: " + m_path);
-    database.close();
+    QSqlDatabase::removeDatabase(connName);
 }
 
 void BmDbUpdateThread::startUnthreaded()
@@ -142,7 +144,7 @@ void BmDbUpdateThread::startUnthreaded()
     qInfo() << query.lastError();
     query.exec("PRAGMA temp_store=2");
     qInfo() << "Beginning transaction";
-    database.transaction();
+    query.exec("BEGIN TRANSACTION");
     qInfo() << query.lastError();
     query.prepare("INSERT OR IGNORE INTO bmsongs (artist,title,path,filename,duration,searchstring) VALUES(:artist, :title, :path, :filename, :duration, :searchstring)");
     for (int i=0; i < files.size(); i++)
@@ -157,13 +159,13 @@ void BmDbUpdateThread::startUnthreaded()
         query.bindValue(":artist", artist);
         query.bindValue(":title", title);
         query.bindValue(":path", files.at(i));
-        query.bindValue(":filename", files.at(i));
+        query.bindValue(":filename", fi.fileName());
         query.bindValue(":duration", duration);
-        query.bindValue(":searchstring", artist + title + files.at(i));
+        query.bindValue(":searchstring", artist + " " + title + " " + fi.fileName());
         query.exec();
         emit progressChanged(i + 1, files.size());
     }
-    database.commit();
+    query.exec("COMMIT TRANSACTION");
     qInfo() << query.lastError();
     emit progressMessage("Finished processing files for directory: " + m_path);
 }

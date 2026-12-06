@@ -49,7 +49,7 @@ int TableModelHistorySingers::columnCount([[maybe_unused]]const QModelIndex &par
 
 QVariant TableModelHistorySingers::data(const QModelIndex &index, int role) const
 {
-    if (!index.isValid())
+    if (!index.isValid() || index.row() < 0 || index.row() >= static_cast<int>(m_singers.size()))
         return {};
     if (role == Qt::FontRole) {
         return m_settings.applicationFont();

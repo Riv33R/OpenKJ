@@ -227,6 +227,7 @@ function Build-OpenKJTarget {
     if (Test-Path "$MingwDir\opt\bin") {
         Copy-Item "$MingwDir\opt\bin\*.dll" "$BuildDir\" -Force -ErrorAction SilentlyContinue
     }
+    # Copy MinGW 8.1 runtime DLLs AFTER GStreamer so Qt5 / openkj.exe (MinGW 8.1 MSVCRT) match ABI
     Copy-Item "$MingwDir\bin\libgcc_s_*.dll" "$BuildDir\" -Force -ErrorAction SilentlyContinue
     Copy-Item "$MingwDir\bin\libstdc++-6.dll" "$BuildDir\" -Force -ErrorAction SilentlyContinue
     Copy-Item "$MingwDir\bin\libwinpthread-1.dll" "$BuildDir\" -Force -ErrorAction SilentlyContinue
@@ -256,6 +257,7 @@ function Build-OpenKJTarget {
     }
 
     # Remove hardware/API-incompatible plugins that require external drivers or cause DLL collisions
+    # Note: libgstsoundtouch.dll requires GStreamer's newer C++ ABI (incompatible with Qt MinGW 8.1 libstdc++-6.dll)
     if ($TargetArch -eq "x86") {
         $IncompatiblePlugins = @(
             "libgstamfcodec.dll", "libgstasio.dll", "libgstd3d11.dll", "libgstd3d12.dll",

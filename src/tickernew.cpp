@@ -26,41 +26,55 @@ void TickerNew::run() {
     timeBeginPeriod(1);
 #endif
     m_logger->info("{} Ticker starting", m_loggingPrefix);
-    m_stop = false;
-    m_textChanged = true;
-    while (!m_stop)
+    m_stop.store(false);
     {
-        if (!m_textOverflows)
-            curOffset = 0;
-        if (curOffset >= m_txtWidth) {
-            curOffset = 0;
+        QMutexLocker locker(&m_mutex);
+        m_textChanged = true;
+    }
+    while (!m_stop.load())
+    {
+        int speedCopy = 5;
+        int widthCopy = 0;
+        int heightCopy = 0;
+        bool shouldEmitFrame = false;
+        QImage frameCopy;
+        {
+            QMutexLocker locker(&m_mutex);
+            if (!m_textOverflows)
+                curOffset = 0;
+            if (m_txtWidth <= 0 || curOffset >= m_txtWidth) {
+                curOffset = 0;
+            }
+            widthCopy = m_width;
+            heightCopy = m_height;
+            speedCopy = m_speed;
+            if (!reducedCpuMode || high_resolution_clock::now() - lastUpdate > 7ms) {
+                if (m_textChanged) {
+                    m_textChanged = false;
+                    shouldEmitFrame = true;
+                    frameCopy = scrollImage;
+                }
+            }
         }
         if (!reducedCpuMode || high_resolution_clock::now() - lastUpdate > 7ms) {
-            if (!m_textChanged) {
-                emit newRect(QRect(curOffset, 0, m_width, m_height));
+            if (shouldEmitFrame) {
+                emit newFrameRect(frameCopy, QRect(curOffset, 0, widthCopy, heightCopy));
             } else {
-                m_textChanged = false;
-                m_mutex.lock();
-                emit newFrameRect(scrollImage, QRect(curOffset, 0, m_width, m_height));
-                m_mutex.unlock();
+                emit newRect(QRect(curOffset, 0, widthCopy, heightCopy));
             }
             lastUpdate = high_resolution_clock::now();
         }
         curOffset++;
-        TickerNew::usleep(m_speed / 2 * 250);
-        //std::this_thread::sleep_for(microseconds(m_speed / 2 * 250));
+        TickerNew::usleep(speedCopy / 2 * 250);
     }
+#ifdef _MSC_VER
+    timeEndPeriod(1);
+#endif
 }
 
 void TickerNew::stop()
 {
-    if (!m_mutex.tryLock(100))
-    {
-        m_logger->warn("{} stop() unable to lock m_mutex!", m_loggingPrefix);
-        return;
-    }
-    m_stop = true;
-    m_mutex.unlock();
+    m_stop.store(true);
 }
 
 TickerNew::TickerNew()
@@ -95,7 +109,7 @@ void TickerNew::setWidth(int width)
     m_height = static_cast<int>(QFontMetrics(m_settings.tickerFont()).tightBoundingRect("PLACEHOLDERtextgj|i01").height() * 1.2);
 #endif
     m_width = width;
-    scrollImage = QPixmap(width * 2, m_height);
+    scrollImage = QImage(qMax(1, width * 2), qMax(1, m_height), QImage::Format_ARGB32_Premultiplied);
     //qInfo() << "Unlocking m_mutex in setWidth()";
     m_mutex.unlock();
     setText(m_text, false);
@@ -106,7 +120,8 @@ void TickerNew::setText(const QString &text, bool force)
     if (m_text == text && !force)
         return;
     m_text = text;
-    auto imageCreator = new TickerImageCreator(text, m_width);
+    const quint64 gen = ++m_generation;
+    auto imageCreator = new TickerImageCreator(text, m_width, gen);
     connect(imageCreator, &TickerImageCreator::imageCreated, this, &TickerNew::replaceImage);
     connect(imageCreator, &TickerImageCreator::finished, imageCreator, &TickerImageCreator::deleteLater);
     imageCreator->start();
@@ -131,7 +146,9 @@ void TickerNew::setSpeed(int speed)
     m_mutex.unlock();
 }
 
-void TickerNew::replaceImage(const QPixmap &image, int textWidth) {
+void TickerNew::replaceImage(const QImage &image, int textWidth, quint64 generation) {
+    if (generation != m_generation.load())
+        return;
     if (!m_mutex.tryLock(1000))
     {
         m_logger->error("{} setText() unable to lock m_mutex!", m_loggingPrefix);
@@ -140,7 +157,6 @@ void TickerNew::replaceImage(const QPixmap &image, int textWidth) {
     m_textChanged = true;
     m_textOverflows = false;
     m_height = image.height();
-    image.width();
     if (image.width() > m_width)
         m_textOverflows = true;
     scrollImage = image;
@@ -205,10 +221,10 @@ void TickerDisplayWidget::resizeEvent(QResizeEvent *event)
     ticker->setWidth(event->size().width());
 }
 
-void TickerDisplayWidget::newFrameRect(const QPixmap& frame, const QRect displayArea)
+void TickerDisplayWidget::newFrameRect(const QImage& frame, const QRect displayArea)
 {
     rectBasedDrawing = true;
-    m_image = frame;
+    m_image = QPixmap::fromImage(frame);
     drawRect = displayArea;
     update();
 }
@@ -222,12 +238,12 @@ void TickerDisplayWidget::newRect(const QRect displayArea)
     update();
 }
 
-void TickerDisplayWidget::newFrame(const QPixmap& frame)
+void TickerDisplayWidget::newFrame(const QImage& frame)
 {
     if (!isVisible())
         return;
     rectBasedDrawing = false;
-    m_image = frame;
+    m_image = QPixmap::fromImage(frame);
     update();
 }
 
@@ -252,7 +268,7 @@ void TickerImageCreator::run() {
 
     m_logger->info("{} Rendering ticker text: {}", m_loggingPrefix, m_tickerText);
     QFont tickerFont = settings.tickerFont();
-    QPixmap img;
+    QImage img;
     int imgHeight;
     int imgWidth;
     int txtWidth;
@@ -271,11 +287,11 @@ void TickerImageCreator::run() {
         drawText.append(m_tickerText + " • " + m_tickerText + " • ");
         imgWidth = QFontMetrics(tickerFont).size(Qt::TextSingleLine, drawText).width();
         txtWidth = txtWidth + QFontMetrics(tickerFont).size(Qt::TextSingleLine," • ").width();
-        img = QPixmap(imgWidth, imgHeight);
+        img = QImage(qMax(1, imgWidth), qMax(1, imgHeight), QImage::Format_ARGB32_Premultiplied);
     }
     else {
         drawText = m_tickerText;
-        img = QPixmap(imgWidth, imgHeight);
+        img = QImage(qMax(1, imgWidth), qMax(1, imgHeight), QImage::Format_ARGB32_Premultiplied);
     }
     img.fill(settings.tickerBgColor());
     QPainter p;
@@ -288,19 +304,21 @@ void TickerImageCreator::run() {
     {
         m_logger->debug("{} Saving ticker data to aux file: {}", m_loggingPrefix, settings.auxTickerFile());
         QFile auxFile(settings.auxTickerFile());
-        auxFile.open(QIODevice::Truncate | QIODevice::WriteOnly | QIODevice::Text);
-        QTextStream out(&auxFile);
-        out << drawText;
-        auxFile.close();
+        if (auxFile.open(QIODevice::Truncate | QIODevice::WriteOnly | QIODevice::Text)) {
+            QTextStream out(&auxFile);
+            out << drawText;
+            auxFile.close();
+        }
     }
-    emit imageCreated(img, txtWidth);
+    emit imageCreated(img, txtWidth, m_generation);
     m_logger->trace("{} Ticker image rendered in {}ms",
                     m_loggingPrefix,
                     std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::high_resolution_clock::now() - st).count()
     );
 }
 
-TickerImageCreator::TickerImageCreator(QString TickerText, int targetWidth) : m_tickerText(std::move(TickerText)), m_targetWidth(targetWidth)
+TickerImageCreator::TickerImageCreator(QString TickerText, int targetWidth, quint64 generation)
+    : m_tickerText(std::move(TickerText)), m_targetWidth(targetWidth), m_generation(generation)
 {
 
 }

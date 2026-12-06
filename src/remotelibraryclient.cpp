@@ -123,11 +123,18 @@ void RemoteLibraryClient::downloadTrack(const RemoteTrack &track, const QString 
     m_activeDestPath = destPath;
     m_activeDownloadFile = file;
     m_downloadCancelled = false;
+    m_writeError = false;
+    m_writeErrorString.clear();
     m_activeDownloadReply = m_nam.get(makeAuthorizedRequest(url, token));
 
     connect(m_activeDownloadReply, &QNetworkReply::readyRead, this, [this]() {
-        if (m_activeDownloadFile && m_activeDownloadReply) {
-            m_activeDownloadFile->write(m_activeDownloadReply->readAll());
+        if (m_activeDownloadFile && m_activeDownloadReply && !m_writeError) {
+            const QByteArray chunk = m_activeDownloadReply->readAll();
+            if (!chunk.isEmpty() && m_activeDownloadFile->write(chunk) != chunk.size()) {
+                m_writeError = true;
+                m_writeErrorString = m_activeDownloadFile->errorString();
+                m_activeDownloadReply->abort();
+            }
         }
     });
 
@@ -143,14 +150,24 @@ void RemoteLibraryClient::downloadTrack(const RemoteTrack &track, const QString 
         const QString destCopy = m_activeDestPath;
         const bool cancelled = m_downloadCancelled;
 
-        if (file && reply && reply->bytesAvailable() > 0) {
-            file->write(reply->readAll());
+        if (file && reply && !m_writeError && reply->bytesAvailable() > 0) {
+            const QByteArray tail = reply->readAll();
+            if (!tail.isEmpty() && file->write(tail) != tail.size()) {
+                m_writeError = true;
+                m_writeErrorString = file->errorString();
+            }
         }
 
         const int httpStatus = reply ? reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() : 0;
         const QNetworkReply::NetworkError netErr = reply ? reply->error() : QNetworkReply::UnknownNetworkError;
         const QString errStr = reply ? reply->errorString() : tr("Ошибка загрузки");
 
+        if (m_writeError) {
+            const QString wErr = tr("Ошибка записи на диск: %1").arg(m_writeErrorString);
+            cleanupActiveDownload(true);
+            emit downloadFinished(false, trackCopy, destCopy, wErr);
+            return;
+        }
         if (cancelled || netErr != QNetworkReply::NoError || httpStatus >= 400) {
             cleanupActiveDownload(true);
             QString msg = cancelled ? tr("Загрузка отменена")

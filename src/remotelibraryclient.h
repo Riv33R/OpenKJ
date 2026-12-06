@@ -57,6 +57,8 @@ private:
     RemoteTrack m_activeTrack;
     QString m_activeDestPath;
     bool m_downloadCancelled{false};
+    bool m_writeError{false};
+    QString m_writeErrorString;
 
     static QUrl buildEndpointUrl(const QString &baseUrl, const QString &path);
     static QNetworkRequest makeAuthorizedRequest(const QUrl &url, const QString &token);

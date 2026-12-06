@@ -54,6 +54,7 @@ LazyDurationUpdateController::LazyDurationUpdateController(QObject *parent) : QO
 }
 
 LazyDurationUpdateController::~LazyDurationUpdateController() {
+    workerThread.requestInterruption();
     workerThread.quit();
     workerThread.wait();
 }

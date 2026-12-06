@@ -2,6 +2,7 @@
 
 #include <QDataStream>
 #include <QMimeData>
+#include <QSet>
 #include <QSqlQuery>
 #include <QString>
 #include <spdlog/spdlog.h>
@@ -74,7 +75,7 @@ int TableModelBreakSongs::columnCount([[maybe_unused]]const QModelIndex &parent)
 
 QVariant TableModelBreakSongs::data(const QModelIndex &index, int role) const
 {
-    if (!index.isValid())
+    if (!index.isValid() || index.row() < 0 || index.row() >= static_cast<int>(m_filteredSongs.size()))
         return QVariant();
     if (role == Qt::FontRole)
         return m_settings.applicationFont();
@@ -205,10 +206,13 @@ QMimeData *TableModelBreakSongs::mimeData(const QModelIndexList &indexes) const
     QByteArray encodedData;
     QDataStream stream(&encodedData, QIODevice::WriteOnly);
     QList<int> songids;
+    QSet<int> seenRows;
     for (const QModelIndex &index : indexes) {
-        if (index.isValid()) {
-            if(index.column() == 4)
+        if (index.isValid() && index.row() >= 0 && index.row() < static_cast<int>(m_filteredSongs.size())) {
+            if (!seenRows.contains(index.row())) {
+                seenRows.insert(index.row());
                 songids.append(m_filteredSongs.at(index.row()).id);
+            }
         }
     }
     stream << songids;
@@ -218,9 +222,14 @@ QMimeData *TableModelBreakSongs::mimeData(const QModelIndexList &indexes) const
 
 BreakSong &TableModelBreakSongs::getSong(const int breakSongId)
 {
+    static BreakSong emptySong{};
     auto it = std::find_if(m_allSongs.begin(), m_allSongs.end(), [&breakSongId] (BreakSong &song) {
         return (song.id == breakSongId);
     });
+    if (it == m_allSongs.end()) {
+        emptySong = BreakSong{};
+        return emptySong;
+    }
     return *it;
 }
 

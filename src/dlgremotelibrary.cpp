@@ -5,9 +5,20 @@
 #include <QFileInfo>
 #include <QHeaderView>
 #include <QMessageBox>
+#include <QSet>
 #include <QSqlQuery>
 #include <QSqlError>
 #include "models/tablemodelkaraokesourcedirs.h"
+
+namespace {
+class SizeTableWidgetItem : public QTableWidgetItem {
+public:
+    using QTableWidgetItem::QTableWidgetItem;
+    bool operator<(const QTableWidgetItem &other) const override {
+        return data(Qt::UserRole).toLongLong() < other.data(Qt::UserRole).toLongLong();
+    }
+};
+}
 
 DlgRemoteLibrary::DlgRemoteLibrary(QWidget *parent)
     : QDialog(parent)
@@ -45,17 +56,37 @@ DlgRemoteLibrary::DlgRemoteLibrary(QWidget *parent)
 
 DlgRemoteLibrary::~DlgRemoteLibrary()
 {
+    m_downloadQueue.clear();
     m_client.cancelDownload();
+    if (m_karaokeDirty)
+        emit karaokeLibraryUpdated();
+    if (m_breakDirty)
+        emit breakLibraryUpdated();
     delete ui;
 }
 
 QString DlgRemoteLibrary::localPathForTrack(const RemoteTrack &track)
 {
-    QString baseDir = m_settings.remoteLibraryLocalDir();
-    QString subFolder = (track.type == "break") ? "Break" : "Karaoke";
+    const QString baseDir = m_settings.remoteLibraryLocalDir();
+    const QString subFolder = (track.type == "break") ? "Break" : "Karaoke";
+    const QString rootDir = QDir::cleanPath(QDir(baseDir).filePath(subFolder));
     QString rel = track.relPath.isEmpty() ? track.filename : track.relPath;
     rel.replace('\\', '/');
-    return QDir::cleanPath(QDir(baseDir).filePath(subFolder + "/" + rel));
+    while (rel.startsWith('/'))
+        rel.remove(0, 1);
+    QString candidate = QDir::cleanPath(QDir(rootDir).filePath(rel));
+    const Qt::CaseSensitivity cs =
+#ifdef Q_OS_WIN
+        Qt::CaseInsensitive;
+#else
+        Qt::CaseSensitive;
+#endif
+    const QString rootPrefix = rootDir.endsWith('/') ? rootDir : (rootDir + '/');
+    if (!candidate.startsWith(rootPrefix, cs)) {
+        const QString safeName = QFileInfo(rel).fileName();
+        candidate = QDir::cleanPath(QDir(rootDir).filePath(safeName.isEmpty() ? QStringLiteral("track.bin") : safeName));
+    }
+    return candidate;
 }
 
 bool DlgRemoteLibrary::isTrackDownloaded(const RemoteTrack &track)
@@ -93,11 +124,16 @@ void DlgRemoteLibrary::rebuildTable()
         if (onlyMissing && downloaded)
             continue;
         if (!query.isEmpty()) {
-            const bool match = t.artist.contains(query, Qt::CaseInsensitive)
-                            || t.title.contains(query, Qt::CaseInsensitive)
-                            || t.songId.contains(query, Qt::CaseInsensitive)
-                            || t.filename.contains(query, Qt::CaseInsensitive);
-            if (!match)
+            const QStringList terms = query.split(' ', Qt::SkipEmptyParts);
+            const QString haystack = t.artist + " " + t.title + " " + t.songId + " " + t.filename;
+            bool allMatch = true;
+            for (const QString &term : terms) {
+                if (!haystack.contains(term, Qt::CaseInsensitive)) {
+                    allMatch = false;
+                    break;
+                }
+            }
+            if (!allMatch)
                 continue;
         }
 
@@ -109,7 +145,8 @@ void DlgRemoteLibrary::rebuildTable()
         auto *artistItem = new QTableWidgetItem(t.artist);
         auto *titleItem = new QTableWidgetItem(t.title);
         auto *idItem = new QTableWidgetItem(t.songId);
-        auto *sizeItem = new QTableWidgetItem(formatSize(t.size));
+        auto *sizeItem = new SizeTableWidgetItem(formatSize(t.size));
+        sizeItem->setData(Qt::UserRole, t.size);
         auto *statusItem = new QTableWidgetItem(downloaded ? tr("Скачано") : tr("На сервере"));
         if (downloaded)
             statusItem->setForeground(QColor(22, 163, 74));
@@ -167,13 +204,36 @@ void DlgRemoteLibrary::onDownloadSelectedClicked()
     }
 
     m_downloadQueue.clear();
+    QSet<QString> queuedIds;
+    auto enqueueTrack = [&](const RemoteTrack &track) {
+        if (!queuedIds.contains(track.id)) {
+            queuedIds.insert(track.id);
+            m_downloadQueue.append(track);
+        }
+    };
     for (const QModelIndex &idx : selectedRows) {
         auto *item = ui->tableWidgetTracks->item(idx.row(), 0);
         if (!item)
             continue;
         const int trackIdx = item->data(Qt::UserRole).toInt();
         if (trackIdx >= 0 && trackIdx < m_allTracks.size()) {
-            m_downloadQueue.append(m_allTracks.at(trackIdx));
+            const RemoteTrack &selected = m_allTracks.at(trackIdx);
+            enqueueTrack(selected);
+            if (selected.type == "karaoke" && selected.ext.compare("cdg", Qt::CaseInsensitive) == 0) {
+                const QString relStem = selected.relPath.left(selected.relPath.lastIndexOf('.'));
+                for (const RemoteTrack &candidate : m_allTracks) {
+                    if (candidate.type == "karaoke" &&
+                        (candidate.ext.compare("mp3", Qt::CaseInsensitive) == 0 ||
+                         candidate.ext.compare("wav", Qt::CaseInsensitive) == 0 ||
+                         candidate.ext.compare("ogg", Qt::CaseInsensitive) == 0)) {
+                        const QString candStem = candidate.relPath.left(candidate.relPath.lastIndexOf('.'));
+                        if (candStem.compare(relStem, Qt::CaseInsensitive) == 0 && !isTrackDownloaded(candidate)) {
+                            enqueueTrack(candidate);
+                            break;
+                        }
+                    }
+                }
+            }
         }
     }
     if (m_downloadQueue.isEmpty())
@@ -185,6 +245,7 @@ void DlgRemoteLibrary::onDownloadSelectedClicked()
     m_breakDirty = false;
     setBusyUi(true);
     ui->progressBar->setVisible(true);
+    ui->progressBar->setRange(0, 100);
     ui->progressBar->setValue(0);
     startNextDownload();
 }
@@ -196,10 +257,14 @@ void DlgRemoteLibrary::startNextDownload()
         ui->progressBar->setVisible(false);
         ui->labelStatus->setText(tr("Загрузка завершена (%1 из %2)").arg(m_queueDoneCount).arg(m_queueTotalCount));
         rebuildTable();
-        if (m_karaokeDirty)
+        if (m_karaokeDirty) {
+            m_karaokeDirty = false;
             emit karaokeLibraryUpdated();
-        if (m_breakDirty)
+        }
+        if (m_breakDirty) {
+            m_breakDirty = false;
             emit breakLibraryUpdated();
+        }
         return;
     }
 
@@ -209,6 +274,7 @@ void DlgRemoteLibrary::startNextDownload()
                                  .arg(m_queueDoneCount + 1)
                                  .arg(m_queueTotalCount)
                                  .arg(next.filename));
+    ui->progressBar->setRange(0, 100);
     ui->progressBar->setValue(0);
     m_client.downloadTrack(next, m_settings.remoteLibraryUrl(), m_settings.remoteLibraryToken(), destPath);
 }

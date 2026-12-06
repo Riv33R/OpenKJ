@@ -150,8 +150,8 @@ void MainWindow::setupShortcuts() {
             }
         }
         if (empty) {
-            QMessageBox::information(this, "Unable to select next",
-                                     "Sorry, no unsung karaoke songs are currently in any singer's queue");
+            QMessageBox::information(this, tr("Unable to select next"),
+                                     tr("Sorry, no unsung karaoke songs are currently in any singer's queue"));
             return;
         }
         ui->tableViewRotation->clearSelection();
@@ -214,8 +214,8 @@ void MainWindow::setupShortcuts() {
         }
         if (empty) {
             m_k2kTransition = false;
-            QMessageBox::information(this, "Unable to play next",
-                                     "Sorry, no unsung karaoke songs are currently in any singer's queue");
+            QMessageBox::information(this, tr("Unable to play next"),
+                                     tr("Sorry, no unsung karaoke songs are currently in any singer's queue"));
             return;
         }
         m_curSinger = nextSinger.name;
@@ -1344,13 +1344,14 @@ void MainWindow::dbInit(const QDir &okjDataDir) {
 bool MainWindow::play(const QString &karaokeFilePath, const bool &k2k) {
     m_mediaTempDir = std::make_unique<QTemporaryDir>();
     if (m_mediaBackendKar.state() != MediaBackend::PausedState) {
+        m_karaokePlaybackActive = false;
         m_logger->info("{} Playing file: {}", m_loggingPrefix, karaokeFilePath.toStdString());
         if (m_timerKaraokeAA.isActive()) {
             m_timerKaraokeAA.stop();
         }
         m_kAASkip = false;
         cdgWindow->showAlert(false);
-        if (m_mediaBackendKar.state() == MediaBackend::PlayingState) {
+        if (m_mediaBackendKar.state() == MediaBackend::PlayingState || m_mediaBackendKar.isStarting()) {
             if (m_settings.karaokeAutoAdvance()) {
                 m_kAASkip = true;
             }
@@ -1466,6 +1467,7 @@ bool MainWindow::play(const QString &karaokeFilePath, const bool &k2k) {
     m_k2kTransition = false;
     if (m_settings.karaokeAutoAdvance())
         m_kAASkip = false;
+    m_karaokePlaybackActive = true;
     return true;
 }
 
@@ -1624,7 +1626,7 @@ void MainWindow::tableViewRotationDoubleClicked(const QModelIndex &index) {
         int singerId = index.data(Qt::UserRole).toInt();
         QString nextSongPath = m_rotModel.getSinger(singerId).nextSongPath();
         if (nextSongPath != "") {
-            if (m_mediaBackendKar.state() == MediaBackend::PlayingState) {
+            if (m_mediaBackendKar.state() == MediaBackend::PlayingState || m_mediaBackendKar.isStarting()) {
                 if (m_settings.showSongInterruptionWarning()) {
                     QMessageBox msgBox(this);
                     auto *cb = new QCheckBox("Show this warning in the future");
@@ -2015,8 +2017,9 @@ void MainWindow::karaokeMediaBackend_stateChanged(const MediaBackend::State &sta
         ui->pushButtonKeyUp->setEnabled(false);
         ui->pushButtonTempoDn->setEnabled(false);
         ui->pushButtonTempoUp->setEnabled(false);
-        if (state == m_lastAudioState || m_k2kTransition)
+        if (state == m_lastAudioState || m_k2kTransition || m_mediaBackendKar.isStarting())
             return;
+        m_karaokePlaybackActive = false;
         m_logger->info("{} KAudio entered StoppedState", m_loggingPrefix);
         m_lastAudioState = state;
         int prevSingerId = m_rotModel.currentSinger();
@@ -2080,15 +2083,23 @@ void MainWindow::karaokeMediaBackend_stateChanged(const MediaBackend::State &sta
     }
     if (state == MediaBackend::EndOfMediaState) {
         m_logger->info("{} KAudio entered EndOfMediaState", m_loggingPrefix);
+        m_karaokePlaybackActive = false;
         audioRecorder.stop();
         m_mediaBackendKar.stop(true);
     }
     if (state == MediaBackend::PausedState) {
         m_logger->info("{} KAudio entered PausedState", m_loggingPrefix);
+        m_karaokePlaybackActive = true;
         audioRecorder.pause();
     }
     if (state == MediaBackend::PlayingState) {
         m_logger->info("{} KAudio entered PlayingState", m_loggingPrefix);
+        m_karaokePlaybackActive = true;
+        if (m_timerKaraokeAA.isActive()) {
+            m_logger->warn("{} Stopping active KaraokeAA countdown because karaoke entered PlayingState", m_loggingPrefix);
+            m_timerKaraokeAA.stop();
+            cdgWindow->showAlert(false);
+        }
         m_lastAudioState = state;
         //m_mediaBackendBm.setVideoEnabled(false);
         ui->pushButtonKeyUp->setEnabled(true);
@@ -2676,6 +2687,10 @@ void MainWindow::karaokeAATimerTimeout() {
     m_timerKaraokeAA.stop();
     cdgWindow->showAlert(false);
     hasActiveVideoChanged();
+    if (m_karaokePlaybackActive || !m_mediaBackendKar.isIdle()) {
+        m_logger->warn("{} KaraokeAA - Ignoring timeout because karaoke track is already active or starting", m_loggingPrefix);
+        return;
+    }
     if (m_kAASkip) {
         m_logger->info("{} KaraokeAA - Aborted via stop button", m_loggingPrefix);
         m_kAASkip = false;
@@ -2730,7 +2745,7 @@ void MainWindow::karaokeAATimerTimeout() {
 void MainWindow::tryAutoStartKaraokeFromBreak() {
     if (m_shuttingDown || m_kAASkip || !m_settings.karaokeAutoAdvance())
         return;
-    if (m_mediaBackendKar.state() != MediaBackend::StoppedState || m_timerKaraokeAA.isActive())
+    if (m_karaokePlaybackActive || !m_mediaBackendKar.isIdle() || m_timerKaraokeAA.isActive())
         return;
     if (m_rotModel.singerCount() <= 0)
         return;
@@ -2897,7 +2912,7 @@ void MainWindow::bmMediaStateChanged(const MediaBackend::State &newState) {
                 saveBmPlaybackState();
                 m_logger->info("{} Break music auto-advancing to song: {}", m_loggingPrefix,
                                plSong->get().path.toStdString());
-                if (m_mediaBackendKar.state() == MediaBackend::PlayingState) {
+                if (m_mediaBackendKar.state() == MediaBackend::PlayingState || m_mediaBackendKar.isStarting()) {
                     m_mediaBackendBm.stop(true);
                 } else {
                     m_mediaBackendBm.stop(true);

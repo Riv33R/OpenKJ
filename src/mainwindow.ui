@@ -3386,7 +3386,6 @@ QPushButton:default {
     <addaction name="actionSettings"/>
     <addaction name="actionSongbook_Generator"/>
     <addaction name="actionEqualizer"/>
-    <addaction name="separator"/>
    </widget>
    <widget class="QMenu" name="menuKaraoke">
     <property name="title">
@@ -3399,7 +3398,6 @@ QPushButton:default {
     <addaction name="actionExport_Regulars"/>
     <addaction name="actionIncoming_Requests"/>
     <addaction name="actionAutoplay_mode"/>
-    <addaction name="separator"/>
     <addaction name="actionSong_Shop"/>
    </widget>
    <widget class="QMenu" name="menuBreak_Music">

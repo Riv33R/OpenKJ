@@ -2,8 +2,10 @@
 #define TICKERNEW_H
 
 #include <QObject>
+#include <QImage>
 #include <QPixmap>
 #include <QThread>
+#include <atomic>
 #include <settings.h>
 #include <spdlog/spdlog.h>
 #include <spdlog/async_logger.h>
@@ -16,13 +18,14 @@ class TickerImageCreator : public QThread {
 Q_OBJECT
     QString m_tickerText;
     int m_targetWidth;
+    quint64 m_generation;
     void run() override;
 
 public:
-    TickerImageCreator(QString TickerText, int targetWidth);
+    TickerImageCreator(QString TickerText, int targetWidth, quint64 generation);
 
 signals:
-    void imageCreated(QPixmap image, int textWidth);
+    void imageCreated(QImage image, int textWidth, quint64 generation);
 
 };
 
@@ -32,8 +35,9 @@ Q_OBJECT
 private:
     QMutex m_mutex;
     Settings m_settings;
-    bool m_stop{false};
-    QPixmap scrollImage;
+    std::atomic<bool> m_stop{false};
+    std::atomic<quint64> m_generation{0};
+    QImage scrollImage;
     QString m_text;
     int m_height{0};
     int m_width{0};
@@ -55,13 +59,13 @@ public:
 public slots:
     void setWidth(int width);
     void setText(const QString &text, bool force = false);
-    void replaceImage(const QPixmap &image, int textWidth);
+    void replaceImage(const QImage &image, int textWidth, quint64 generation);
     void refresh();
     void setSpeed(int speed);
 
 signals:
-    void newFrame(QPixmap frame);
-    void newFrameRect(QPixmap frame, QRect displayArea);
+    void newFrame(QImage frame);
+    void newFrameRect(QImage frame, QRect displayArea);
     void newRect(QRect displayArea);
 };
 
@@ -89,9 +93,9 @@ public:
     void refresh() {ticker->refresh();}
 
 private slots:
-    void newFrameRect(const QPixmap& frame, QRect displayArea);
+    void newFrameRect(const QImage& frame, QRect displayArea);
     void newRect(QRect displayArea);
-    void newFrame(const QPixmap& frame);
+    void newFrame(const QImage& frame);
 
 protected:
     void resizeEvent(QResizeEvent *event) override;

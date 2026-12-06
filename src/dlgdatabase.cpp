@@ -113,10 +113,14 @@ void DlgDatabase::on_buttonNew_clicked()
             if (selected.contains(tr("Custom")))
             {
                 pattern = SourceDir::CUSTOM;
-                QString name = selected.split(": ").at(1);
-                query.exec("SELECT patternid FROM custompatterns WHERE name == \"" + name + "\"");
-                if (query.first())
-                    customPattern = query.value(0).toInt();
+                const QStringList parts = selected.split(": ");
+                if (parts.size() >= 2) {
+                    const QString name = parts.mid(1).join(": ");
+                    query.prepare("SELECT patternid FROM custompatterns WHERE name = :name");
+                    query.bindValue(":name", name);
+                    if (query.exec() && query.first())
+                        customPattern = query.value(0).toInt();
+                }
             }
             sourcedirmodel->addSourceDir(fileName, pattern, customPattern);
         }
@@ -221,6 +225,8 @@ void DlgDatabase::on_btnClearDatabase_clicked()
     if (msgBox.clickedButton() == yesButton) {
         QSqlQuery query;
         query.exec("DELETE FROM dbSongs");
+        query.exec("DELETE FROM historySongs");
+        query.exec("DELETE FROM historySingers");
         query.exec("DELETE FROM regularsongs");
         query.exec("DELETE FROM regularsingers");
         query.exec("DELETE FROM queuesongs");

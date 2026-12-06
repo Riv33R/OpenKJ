@@ -41,9 +41,17 @@ SoftwareRenderVideoSink::SoftwareRenderVideoSink(QWidget *surface)
 SoftwareRenderVideoSink::~SoftwareRenderVideoSink()
 {
     m_surface->removeEventFilter(this);
-    g_object_unref(m_appSink);
-    gst_caps_unref(m_videoCaps);
-    m_appSink = nullptr;
+    if (m_appSink) {
+        GstAppSinkCallbacks emptyCallbacks;
+        memset(&emptyCallbacks, 0, sizeof(GstAppSinkCallbacks));
+        gst_app_sink_set_callbacks(m_appSink, &emptyCallbacks, nullptr, nullptr);
+        g_object_unref(m_appSink);
+        m_appSink = nullptr;
+    }
+    if (m_videoCaps) {
+        gst_caps_unref(m_videoCaps);
+        m_videoCaps = nullptr;
+    }
 }
 
 bool SoftwareRenderVideoSink::eventFilter(QObject *obj, QEvent *event)
@@ -111,34 +119,44 @@ bool SoftwareRenderVideoSink::pullSampleAndDrawImage()
 
     if (sample)
     {
-        SampleInfo *info = new SampleInfo();
-        info->sample = sample;
-        info->bufferInfo = new GstMapInfo;
-        GstCaps *caps;
-        GstStructure *s;
-        const gchar *format;
-        int width, height;
-
-        caps = gst_sample_get_caps(sample);
-        s = gst_caps_get_structure(caps, 0);
-        gst_structure_get_int(s, "width", &width);
-        gst_structure_get_int(s, "height", &height);
-        format = gst_structure_get_string(s, "format");
-
-        info->buffer = gst_sample_get_buffer (sample);
-
-        gst_buffer_map(info->buffer, info->bufferInfo, GST_MAP_READ);
-        guint8 *rawFrame = info->bufferInfo->data;
-
-        QImage::Format qtFormat;
-
-        if (strcmp(format, "RGB16") == 0)
-            qtFormat = QImage::Format_RGB16;
-        else if (strcmp(format, "BGRx") == 0)
-            qtFormat = QImage::Format_RGB32;
-
-        QImage frame(rawFrame, width, height, qtFormat, cleanupFunction, info);
-        m_buffer = frame;
+        GstCaps *caps = gst_sample_get_caps(sample);
+        GstStructure *s = caps ? gst_caps_get_structure(caps, 0) : nullptr;
+        const gchar *format = s ? gst_structure_get_string(s, "format") : nullptr;
+        int width = 0, height = 0;
+        QImage::Format qtFormat = QImage::Format_Invalid;
+        if (format) {
+            if (strcmp(format, "RGB16") == 0)
+                qtFormat = QImage::Format_RGB16;
+            else if (strcmp(format, "BGRx") == 0)
+                qtFormat = QImage::Format_RGB32;
+        }
+        GstBuffer *buffer = gst_sample_get_buffer(sample);
+        if (!s || qtFormat == QImage::Format_Invalid || !buffer ||
+            !gst_structure_get_int(s, "width", &width) ||
+            !gst_structure_get_int(s, "height", &height) ||
+            width <= 0 || height <= 0)
+        {
+            gst_sample_unref(sample);
+        }
+        else
+        {
+            SampleInfo *info = new SampleInfo();
+            info->sample = sample;
+            info->buffer = buffer;
+            info->bufferInfo = new GstMapInfo;
+            if (!gst_buffer_map(info->buffer, info->bufferInfo, GST_MAP_READ))
+            {
+                gst_sample_unref(sample);
+                delete info->bufferInfo;
+                delete info;
+            }
+            else
+            {
+                guint8 *rawFrame = info->bufferInfo->data;
+                QImage frame(rawFrame, width, height, qtFormat, cleanupFunction, info);
+                m_buffer = frame;
+            }
+        }
     }
     else
     {

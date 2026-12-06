@@ -7,6 +7,7 @@
 #include <QSet>
 #include <QStringList>
 #include <QTimer>
+#include <atomic>
 
 class DirectoryMonitor : public QObject
 {
@@ -19,6 +20,7 @@ public:
 private:
     QFutureWatcher<QStringList> m_pathsEnumeratedWatcher;
     QFileSystemWatcher m_fsWatcher;
+    std::atomic<bool> m_cancel{false};
 
     QSet<QString> m_pathsWithChangedFiles;
     QTimer m_scanTimer;

@@ -70,7 +70,7 @@ void DlgAddSong::pushButtonAddClicked()
     case 0:
         if (ui->lineEditNewSingerName->text() == QString())
         {
-            QMessageBox::warning(this, "No singer name specified", "You must enter a new singer name to add the song to.");
+            QMessageBox::warning(this, tr("No singer name specified"), tr("You must enter a new singer name to add the song to."));
         }
         else if (m_rotModel.singerExists(ui->lineEditNewSingerName->text()))
         {
